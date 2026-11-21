@@ -1,6 +1,6 @@
 # Módulo 02 — Usuarios, roles y sesiones
 
-**Estado:** implementado y verificado; cambio OpenSpec `02-auth` **sin archivar** | **Fecha:** 2026-11-21
+**Estado:** implementado, verificado y archivado; cambio OpenSpec `02-auth` en `openspec/changes/archive/2026-11-21-02-auth/` | **Fecha:** 2026-11-21
 
 **Objetivo:** JWT HS256 en cookie HTTPOnly revocable, sesiones de 8 h, CSRF firmado vinculado al `jti`, seed manual del primer administrador, perfil propio y gestión administrativa de empleados.
 
@@ -64,10 +64,23 @@ Dependencia previa: `01-base` ya implementada, verificada y archivada. Sus 37 pr
   - `node --test tests/integration/seedAdmin.test.js` → 3/3, con el CLI ejecutado dos veces contra `minimarket_test_02_auth_seed`.
   - `node --test tests/unit/userService.transaction.test.js` → 1/1, reintento con recálculo de la invariante.
   - `openspec validate 02-auth` → `Change '02-auth' is valid`.
-  - `openspec list` → `02-auth ✓ Complete`; las 55 casillas están marcadas tras registrar la evidencia manual de 4.3. La revisión final de diff (4.6) se completó sin archivar el cambio.
+  - `openspec list` → antes del archivado `02-auth ✓ Complete`; tras el archivado ya no figura entre los cambios activos. Las 55 casillas se conservan en el archive.
+  - `openspec list --specs` → `autenticacion-usuarios  requirements 12` y `base-servidor  requirements 11`.
+  - `openspec validate --specs` → 2 specs válidos, 0 fallidos; advertencia esperada por el Purpose provisorio de `autenticacion-usuarios`.
+  - `openspec validate --all --no-interactive` → 10 validaciones correctas, 0 fallidas.
+  - `openspec validate --archived --no-interactive` → 2 cambios archivados válidos (`01-base` y `02-auth`), 0 fallidos.
+  - `git diff --check` → sin errores de whitespace.
 - **Pruebas pasadas/fallidas/no ejecutadas:** 94 aprobadas, 0 fallidas, 0 omitidas. No se declaran aprobadas verificaciones de navegador real, lectura desde `document.cookie` ni despliegue en subdominios.
 - **Base de datos:** Atlas accesible; se usaron `minimarket_test_02_auth_flows`, `_revocation`, `_concurrency` y `_seed`. No se usó ni borró la base de desarrollo `minimarket`.
 - **Evidencia de no secretos:** las respuestas contienen solo campos públicos; el logger usa redacción de `cookie`, `authorization`, `set-cookie`, `password`, `token`, `jwt` y `secret`. Los tests comparan bodies y logs contra contraseñas, hash, JWT, `jti` y `JWT_SECRET`.
+
+## Archivado OpenSpec
+
+- **Fecha:** 2026-11-21.
+- **Procedimiento:** se verificó working tree limpio, artefactos `done`, 55/55 tareas, destino sin colisión y sincronización delta → main spec antes de mover el cambio.
+- **Destino:** `openspec/changes/archive/2026-11-21-02-auth/`, conservando `proposal.md`, `design.md`, `tasks.md` y `specs/autenticacion-usuarios/spec.md`.
+- **Especificación principal generada:** `openspec/specs/autenticacion-usuarios/spec.md` con 12 requirements y 0 headers delta. El delta no incluía `## Purpose`, por lo que el main spec conserva el Placeholder TBD y la validación emite la advertencia correspondiente.
+- **Sin cambios:** no se modificó `01-base`, no se implementó `03-catalogos`, no se borró evidencia y no se realizó commit.
 
 ## Evidencia manual desde Swagger UI
 
@@ -90,4 +103,4 @@ Esta evidencia cubre la casilla 4.3 de `openspec/changes/02-auth/tasks.md` tal c
 
 ## Pendientes para siguiente módulo
 
-Ninguno dentro de `02-auth`. No se archiva el cambio ni se avanza a `03-catalogos` sin autorización explícita.
+Ninguno dentro de `02-auth`. El cambio quedó archivado el 2026-11-21; no se avanza a `03-catalogos` sin autorización explícita.
