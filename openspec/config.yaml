@@ -1,0 +1,17 @@
+schema: spec-driven
+context: |
+  MiniMarket API, TP diplomatura UNTREF. JavaScript ESM, Node.js, Express,
+  MongoDB Atlas y Mongoose, JWT en cookie HTTPOnly, bcryptjs, Swagger.
+  Seguir AGENTS.md y las siete rondas funcionales + seis críticas consolidadas en reference/specs/.
+  NO hay frontend, ARCA, pasarela de pagos ni multisucursal.
+  Importes en centavos ARS internos; stock entero que admite negativos con autorización.
+  No implementar un módulo futuro dentro del cambio actual.
+rules:
+  proposal:
+    - Citar la ficha del módulo y sus dependencias; respetar el alcance aprobado.
+  specs:
+    - Escribir SHALL/MUST y escenarios Given/When/Then verificables; no inventar funcionalidades.
+  design:
+    - Documentar validaciones, seguridad, errores, índices y atomicidad cuando aplique.
+  tasks:
+    - Separar tareas de código, Swagger, pruebas automatizadas y evidencia.
