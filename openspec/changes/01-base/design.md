@@ -41,6 +41,8 @@ src/
     errorHandler.js
   routes/
     health.routes.js
+  utils/
+    shutdown.js
 tests/
   unit/
     env.test.js
@@ -50,8 +52,10 @@ tests/
     notFound.test.js
     errorHandler.test.js
     security.test.js
+    logging.test.js
     rateLimit.test.js
     swagger.test.js
+    startup.test.js
   helpers/
     buildApp.js
 ```
