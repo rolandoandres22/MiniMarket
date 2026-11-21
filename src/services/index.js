@@ -1,0 +1,61 @@
+import mongoose from 'mongoose';
+
+import { UserModel } from '../models/user.model.js';
+import { SessionModel } from '../models/session.model.js';
+import { AdminIntegrityModel } from '../models/adminIntegrity.model.js';
+
+import * as passwordService from './password.service.js';
+import { createTokenService } from './token.service.js';
+import { createCsrfService } from './csrf.service.js';
+import { createSessionService } from './session.service.js';
+import { createAuthService } from './auth.service.js';
+import { createUserService } from './user.service.js';
+
+/**
+ * Contenedor explícito de dependencias. Los modelos se pueden reemplazar en
+ * pruebas; la aplicación real usa los modelos Mongoose de `02-auth`.
+ */
+export function createServices({
+  connection = mongoose.connection,
+  jwtSecret = '',
+  csrfTtlMs,
+  models = {}
+} = {}) {
+  const resolvedModels = {
+    UserModel: models.UserModel ?? UserModel,
+    SessionModel: models.SessionModel ?? SessionModel,
+    AdminIntegrityModel: models.AdminIntegrityModel ?? AdminIntegrityModel
+  };
+
+  const tokenService = createTokenService({ jwtSecret });
+  const csrfService = createCsrfService(
+    csrfTtlMs === undefined ? { jwtSecret } : { jwtSecret, ttlMs: csrfTtlMs }
+  );
+  const sessionService = createSessionService({ SessionModel: resolvedModels.SessionModel });
+
+  const authService = createAuthService({
+    ...resolvedModels,
+    sessionService,
+    tokenService,
+    csrfService,
+    passwordService,
+    connection
+  });
+
+  const userService = createUserService({
+    ...resolvedModels,
+    sessionService,
+    passwordService,
+    connection
+  });
+
+  return {
+    models: resolvedModels,
+    passwordService,
+    tokenService,
+    csrfService,
+    sessionService,
+    authService,
+    userService
+  };
+}

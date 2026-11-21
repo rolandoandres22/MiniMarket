@@ -3,6 +3,10 @@ const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'
 const DEFAULT_PORT = 3000;
 const DEFAULT_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const DEFAULT_RATE_LIMIT_MAX = 300;
+const DEFAULT_LOGIN_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+const DEFAULT_LOGIN_RATE_LIMIT_MAX = 5;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const DOMAIN_PATTERN = /^\.?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
 
 export const MIN_JWT_SECRET_LENGTH = 32;
 
@@ -61,6 +65,53 @@ function parseBoolean(rawValue, fallback, name, errors) {
 
   errors.push(`${name} debe ser true o false.`);
   return fallback;
+}
+
+function parseOptionalText(rawValue, name, errors, { maxLength = 254, pattern } = {}) {
+  if (rawValue === undefined || rawValue === '') {
+    return '';
+  }
+
+  if (typeof rawValue !== 'string') {
+    errors.push(`${name} debe ser una cadena de texto.`);
+    return '';
+  }
+
+  const value = rawValue.trim();
+  if (value === '') {
+    return '';
+  }
+
+  if (value.length > maxLength) {
+    errors.push(`${name} no puede superar ${maxLength} caracteres.`);
+    return '';
+  }
+
+  if (pattern && !pattern.test(value)) {
+    errors.push(`${name} no tiene un formato válido.`);
+    return '';
+  }
+
+  return value;
+}
+
+function parseSeedPassword(rawValue, errors) {
+  if (rawValue === undefined || rawValue === '') {
+    return '';
+  }
+
+  if (typeof rawValue !== 'string') {
+    errors.push('SEED_ADMIN_PASSWORD debe ser una cadena de texto.');
+    return '';
+  }
+
+  const bytes = Buffer.byteLength(rawValue, 'utf8');
+  if (bytes < 8 || bytes > 72) {
+    errors.push('SEED_ADMIN_PASSWORD debe tener entre 8 y 72 bytes.');
+    return '';
+  }
+
+  return rawValue;
 }
 
 function parseCorsOrigins(rawValue, errors) {
@@ -153,6 +204,50 @@ export function loadEnv(rawEnv = {}) {
     errors
   );
 
+  const loginRateLimitWindowMs = parsePositiveInteger(
+    rawEnv.LOGIN_RATE_LIMIT_WINDOW_MS,
+    DEFAULT_LOGIN_RATE_LIMIT_WINDOW_MS,
+    'LOGIN_RATE_LIMIT_WINDOW_MS',
+    errors
+  );
+
+  const loginRateLimitMax = parsePositiveInteger(
+    rawEnv.LOGIN_RATE_LIMIT_MAX,
+    DEFAULT_LOGIN_RATE_LIMIT_MAX,
+    'LOGIN_RATE_LIMIT_MAX',
+    errors
+  );
+
+  const csrfCookieDomain = parseOptionalText(
+    rawEnv.CSRF_COOKIE_DOMAIN,
+    'CSRF_COOKIE_DOMAIN',
+    errors,
+    { maxLength: 253, pattern: DOMAIN_PATTERN }
+  );
+
+  const seedAdminEmail = parseOptionalText(
+    rawEnv.SEED_ADMIN_EMAIL,
+    'SEED_ADMIN_EMAIL',
+    errors,
+    { maxLength: 254, pattern: EMAIL_PATTERN }
+  ).toLowerCase();
+
+  const seedAdminPassword = parseSeedPassword(rawEnv.SEED_ADMIN_PASSWORD, errors);
+
+  const seedAdminFirstName = parseOptionalText(
+    rawEnv.SEED_ADMIN_FIRST_NAME,
+    'SEED_ADMIN_FIRST_NAME',
+    errors,
+    { maxLength: 50 }
+  );
+
+  const seedAdminLastName = parseOptionalText(
+    rawEnv.SEED_ADMIN_LAST_NAME,
+    'SEED_ADMIN_LAST_NAME',
+    errors,
+    { maxLength: 50 }
+  );
+
   const logLevel = rawEnv.LOG_LEVEL === undefined || rawEnv.LOG_LEVEL === ''
     ? 'info'
     : rawEnv.LOG_LEVEL;
@@ -175,6 +270,13 @@ export function loadEnv(rawEnv = {}) {
     corsOrigins: Object.freeze(corsOrigins),
     rateLimitWindowMs,
     rateLimitMax,
+    loginRateLimitWindowMs,
+    loginRateLimitMax,
+    csrfCookieDomain,
+    seedAdminEmail,
+    seedAdminPassword,
+    seedAdminFirstName,
+    seedAdminLastName,
     logLevel,
     trustProxy
   });

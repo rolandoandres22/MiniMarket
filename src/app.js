@@ -1,6 +1,7 @@
 import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
+import cookieParser from 'cookie-parser';
 import { rateLimit } from 'express-rate-limit';
 
 import { createLogger } from './config/logger.js';
@@ -8,13 +9,30 @@ import { requestId } from './middlewares/requestId.js';
 import { createRequestLogger } from './middlewares/requestLogger.js';
 import { notFound } from './middlewares/notFound.js';
 import { createErrorHandler } from './middlewares/errorHandler.js';
+import { createAuthenticate } from './middlewares/authenticate.js';
+import { authorize } from './middlewares/authorize.js';
+import { createCsrfMiddleware } from './middlewares/csrf.js';
+import { createLoginLimiter } from './middlewares/loginLimiter.js';
 import { healthRouter } from './routes/health.routes.js';
+import { createAuthRouter } from './routes/auth.routes.js';
+import { createUserRouter } from './routes/user.routes.js';
+import { createAuthController } from './controllers/auth.controller.js';
+import { createUserController } from './controllers/user.controller.js';
+import { createServices } from './services/index.js';
 import { swaggerServe, swaggerSetup, sendOpenApiJson } from './docs/swagger.js';
 
 const CORS_METHODS = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'];
-const CORS_HEADERS = ['Content-Type', 'Authorization', 'X-Request-Id', 'Idempotency-Key'];
+const CORS_HEADERS = [
+  'Content-Type',
+  'Authorization',
+  'X-Request-Id',
+  'Idempotency-Key',
+  'X-CSRF-Token'
+];
 const DEFAULT_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const DEFAULT_RATE_LIMIT_MAX = 300;
+const DEFAULT_LOGIN_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+const DEFAULT_LOGIN_RATE_LIMIT_MAX = 5;
 
 /**
  * Fábrica pura de la aplicación: no escucha puertos ni conecta a MongoDB.
@@ -24,9 +42,18 @@ export function createApp({
   corsOrigins = [],
   rateLimitWindowMs = DEFAULT_RATE_LIMIT_WINDOW_MS,
   rateLimitMax = DEFAULT_RATE_LIMIT_MAX,
+  loginRateLimitWindowMs = DEFAULT_LOGIN_RATE_LIMIT_WINDOW_MS,
+  loginRateLimitMax = DEFAULT_LOGIN_RATE_LIMIT_MAX,
+  jwtSecret = '',
+  nodeEnv = 'development',
+  csrfCookieDomain = '',
   trustProxy = false,
   logger = createLogger({ level: 'silent' }),
-  includeTestRoutes = false
+  includeTestRoutes = false,
+  models,
+  services,
+  loginLimiter,
+  cookieOptions
 } = {}) {
   const app = express();
 
@@ -55,6 +82,7 @@ export function createApp({
   );
 
   app.use(express.json({ limit: '1mb' }));
+  app.use(cookieParser());
 
   const limiter = rateLimit({
     windowMs: rateLimitWindowMs,
@@ -83,6 +111,41 @@ export function createApp({
 
   app.get('/api/docs.json', sendOpenApiJson);
   app.use('/api', healthRouter);
+
+  const resolvedServices = services ?? createServices({
+    jwtSecret,
+    models: models ?? {}
+  });
+  const authController = createAuthController({
+    authService: resolvedServices.authService,
+    nodeEnv,
+    csrfCookieDomain,
+    cookieOptions
+  });
+  const userController = createUserController({ userService: resolvedServices.userService });
+  const authenticate = createAuthenticate({
+    tokenService: resolvedServices.tokenService,
+    sessionService: resolvedServices.sessionService,
+    UserModel: resolvedServices.models.UserModel
+  });
+  const csrf = createCsrfMiddleware({ csrfService: resolvedServices.csrfService });
+  const resolvedLoginLimiter = loginLimiter ?? createLoginLimiter({
+    max: loginRateLimitMax,
+    windowMs: loginRateLimitWindowMs
+  });
+
+  app.use('/api/auth', createAuthRouter({
+    authController,
+    authenticate,
+    csrf,
+    loginLimiter: resolvedLoginLimiter
+  }));
+  app.use('/api/users', createUserRouter({
+    userController,
+    authenticate,
+    authorize,
+    csrf
+  }));
 
   if (includeTestRoutes) {
     app.get('/api/__test__/error', () => {

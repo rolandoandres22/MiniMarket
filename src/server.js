@@ -28,6 +28,11 @@ async function start() {
       corsOrigins: config.corsOrigins,
       rateLimitWindowMs: config.rateLimitWindowMs,
       rateLimitMax: config.rateLimitMax,
+      loginRateLimitWindowMs: config.loginRateLimitWindowMs,
+      loginRateLimitMax: config.loginRateLimitMax,
+      jwtSecret: config.jwtSecret,
+      nodeEnv: config.nodeEnv,
+      csrfCookieDomain: config.csrfCookieDomain,
       trustProxy: config.trustProxy,
       logger
     });
