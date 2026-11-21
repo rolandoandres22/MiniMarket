@@ -1,6 +1,6 @@
 # autenticacion-usuarios Specification
 
-## ## Purpose
+## Purpose
 
 Definir los requisitos de autenticación, autorización y gestión de usuarios de MiniMarket API, garantizando el acceso seguro mediante credenciales protegidas con bcryptjs, sesiones JWT revocables almacenadas en cookies HTTPOnly, protección CSRF y control de permisos según los roles de administrador y vendedor.
 
