@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change 01-base. Update Purpose after archive.
+Define la base ejecutable de MiniMarket API: una fábrica `createApp` importable sin efectos de red y un arranque que valida el entorno, conecta MongoDB y realiza un cierre controlado. Establece el contrato transversal de salud, seguridad HTTP con Helmet, CORS y limitación de tasa, logging estructurado con redacción de secretos, sobre uniforme de errores `404`/`500` y documentación OpenAPI/Swagger para los módulos posteriores.
 
 ## Requirements
 
