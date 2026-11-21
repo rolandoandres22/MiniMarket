@@ -1,9 +1,9 @@
 # Propuesta: Autenticación, sesiones y gestión de empleados
 
-## Por qué
+## Why
 Implementar el módulo 02 del TP MiniMarket API conforme a las decisiones ya consensuadas, sin extender el alcance.
 
-## Qué cambia
+## What Changes
 - Crear modelos User y Session con índices.
 - bcryptjs, login/logout y cookie 8 horas, jti y revocación.
 - Autenticación y autorización por roles; impedir registro público.
