@@ -2,7 +2,7 @@
 
 API REST de gestión y ventas para una sucursal de minimercado, desarrollada con Spec-Driven Development (OpenSpec) para la Diplomatura en Programación Backend de UNTREF.
 
-**Estado:** módulos `01-base` y `02-auth` implementados y verificados. Catálogos, ventas y demás módulos permanecen pendientes. El cambio `02-auth` permanece sin archivar.
+**Estado:** módulos `01-base`, `02-auth` y `03-catalogos` implementados, verificados y archivados. `03-catalogos` se archivó el 2026-11-21 en `openspec/changes/archive/2026-11-21-03-catalogos/` y su spec principal quedó en `openspec/specs/categorias-proveedores/`. Ventas y módulos posteriores siguen pendientes.
 
 ## Empezá por `GUIA_WINDOWS.md`
 
@@ -129,6 +129,31 @@ npm run seed:admin
 
 El script es manual e idempotente por email: si el usuario ya existe, no sobrescribe su contraseña ni sus datos. Las credenciales nunca se versionan ni se registran en logs.
 
+## Módulo 03: categorías y proveedores
+
+Diez operaciones, todas con sesión válida de `admin` o `seller`. `GET` no exige CSRF; `POST` y `PATCH` sí.
+
+| Método | Ruta | CSRF | Descripción |
+|---|---|---|---|
+| GET | `/api/categories` | No | Lista paginada (`page`, `limit`, `isActive`, `q`) |
+| POST | `/api/categories` | Sí | Alta; `isActive` opcional (default `true`) |
+| GET | `/api/categories/:id` | No | Detalle |
+| PATCH | `/api/categories/:id` | Sí | Solo `name` y `description`; `isActive` → `400` |
+| PATCH | `/api/categories/:id/status` | Sí | Única ruta que cambia `isActive` |
+| GET | `/api/suppliers` | No | Lista paginada (`page`, `limit`, `isActive`, `q`) |
+| POST | `/api/suppliers` | Sí | Alta; CUIT opcional con o sin guiones |
+| GET | `/api/suppliers/:id` | No | Detalle |
+| PATCH | `/api/suppliers/:id` | Sí | Edición general; `isActive` → `400` |
+| PATCH | `/api/suppliers/:id/status` | Sí | Única ruta que cambia `isActive` |
+
+- No hay `DELETE` ni borrado físico. La baja es lógica y conserva los ObjectIds y las referencias históricas.
+- `Category.name` se conserva tal cual para visualización; `nameNormalized` (`trim`, NFKC, minúsculas, colapso de espacios, sin quitar acentos) es interno y único globalmente, incluso entre inactivos.
+- El CUIT se normaliza a 11 dígitos con dígito verificador válido y es único solo cuando está informado. Ausente, `null` y `""` equivalen a "sin CUIT"; no hay unicidad de razón social, email ni teléfono.
+- Listados: `{ items, page, limit, total, totalPages }`, `page=1`, `limit=20` (máx. `100`), orden `createdAt` desc con desempate por `_id`.
+- Un error de índice duplicado se traduce en `409 CONFLICT` con detalle `{ field, message }`.
+
+**Guarda fail-closed de categorías:** desactivar consulta el puerto inyectable `hasActiveProducts(categoryId)`. Con productos activos responde `409`; sin adaptador real (default) responde `409 CONFLICT` con el detalle `{ field: "isActive", message: "Verificación de productos activos no disponible" }` y no escribe cambios. La integración real y la concurrencia con productos se implementan en `04-productos`; hasta entonces la desactivación de categorías está restringida a efectos de verificación.
+
 ## Estructura
 
 ```
@@ -136,34 +161,34 @@ src/
   app.js                 # fábrica createApp(): no escucha ni conecta
   server.js              # validación, conexión, arranque y cierre
   config/                # env, logger y database
-  controllers/           # auth y users
+  controllers/           # auth, users, categories y suppliers
   docs/                  # OpenAPI y Swagger UI
   middlewares/           # requestId, logging, auth, roles, CSRF, 404 y errores
-  models/                # User, Session y AdminIntegrity
-  routes/                # health, auth y users
-  services/              # password, token, CSRF, sesión, auth y users
-  utils/                 # httpError, transacciones y cierre
+  models/                # User, Session, AdminIntegrity, Category y Supplier
+  routes/                # health, auth, users, categories y suppliers
+  services/              # auth, users, catálogos, puerto fail-closed e infraestructura
+  utils/                 # httpError, normalize, transacciones y cierre
 scripts/
   seedAdmin.js           # seed manual e idempotente
 tests/
-  unit/                  # env, modelos, validadores, servicios y transacciones
-  integration/           # flujos, revocación, concurrencia, seed, 01-base
+  unit/                  # env, modelos, validadores, servicios, catálogos y transacciones
+  integration/           # flujos, revocación, concurrencia, seed y catálogos
   helpers/               # fábricas de app y base de prueba aislada
 ```
 
 ## Pruebas
 
-Las pruebas usan `node:test` y Supertest. Las 37 pruebas de `01-base` no necesitan MongoDB; las de `02-auth` usan bases aisladas derivadas de `MONGODB_URI` (por ejemplo `minimarket_test_02_auth_flows`) y nunca tocan la base de desarrollo. Si no hay `MONGODB_URI`, esas suites se omiten y así se informa.
+Las pruebas usan `node:test` y Supertest. Las de `01-base` no necesitan MongoDB; las de `02-auth` y `03-catalogos` usan bases aisladas derivadas de `MONGODB_URI` (por ejemplo `minimarket_test_02_auth_flows`, `minimarket_test_03_categories` y `minimarket_test_03_suppliers`) y nunca tocan la base de desarrollo. Si no hay `MONGODB_URI`, esas suites se omiten y así se informa.
 
-Casos cubiertos además de `01-base`: cookies y claims JWT, credenciales inválidas, rutas protegidas, roles, CRUD administrativo, paginación, perfil, logout, revocación individual y total, cambio de contraseña, último administrador, CSRF vinculado a la sesión, límite de login, ausencia de secretos, seed idempotente, concurrencia real con write conflict y reintento transaccional.
+Casos cubiertos además de `01-base`: cookies y claims JWT, credenciales inválidas, rutas protegidas, roles, CRUD administrativo, paginación, perfil, logout, revocación individual y total, cambio de contraseña, último administrador, CSRF vinculado a la sesión, límite de login, ausencia de secretos, seed idempotente, concurrencia real con write conflict y reintento transaccional. En catálogos: normalización y límites, índices únicos global/parcial, CUIT y duplicados, diez flujos HTTP con CSRF real, guarda fail-closed con dobles `true`/`false`/sin adaptador, exclusividad de `/status`, listados y contrato OpenAPI.
 
-Resultado verificado en este entorno: `npm test` → 92/92 aprobadas, 0 fallidas, 0 omitidas. No se declaran aprobadas pruebas no ejecutadas.
+Resultado verificado en este entorno: `npm test` → 130/130 aprobadas, 0 fallidas, 0 omitidas, 6 suites. No se declaran aprobadas pruebas no ejecutadas.
 
-Limitaciones reales: el comportamiento visual de `document.cookie` en un navegador y el despliegue real en subdominios no se ejecutan en CI; se verifican los atributos de cookie, el preflight CORS y se documenta la configuración requerida. El contador del limitador de login está en memoria: varias instancias no comparten el estado.
+Limitaciones reales: el comportamiento visual de `document.cookie` y de Swagger UI en un navegador no se ejecuta en CI; se verifican atributos de cookie, preflight CORS y la especificación OpenAPI. La comprobación manual de Swagger UI de `03-catalogos` (16 casos) quedó registrada en `modules/03-catalogos.md`. El contador del limitador de login está en memoria: varias instancias no comparten el estado. La desactivación de categorías sigue restringida hasta conectar el adaptador real de productos en `04-productos`.
 
 ## Documentación y flujo OpenSpec
 
-- Revisar `openspec/changes/01-base/` antes de implementar.
+- Revisar los cambios archivados en `openspec/changes/archive/` antes de implementar.
 - Trabajar un change a la vez y respetar el orden de `GUIA_WINDOWS.md`.
 - No archivar un cambio con pruebas críticas fallidas.
 - `openspec/specs/` comienza vacío y solo se completa al archivar cambios verificados.

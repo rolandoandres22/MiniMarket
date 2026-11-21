@@ -16,8 +16,12 @@ import { createLoginLimiter } from './middlewares/loginLimiter.js';
 import { healthRouter } from './routes/health.routes.js';
 import { createAuthRouter } from './routes/auth.routes.js';
 import { createUserRouter } from './routes/user.routes.js';
+import { createCategoryRouter } from './routes/category.routes.js';
+import { createSupplierRouter } from './routes/supplier.routes.js';
 import { createAuthController } from './controllers/auth.controller.js';
 import { createUserController } from './controllers/user.controller.js';
+import { createCategoryController } from './controllers/category.controller.js';
+import { createSupplierController } from './controllers/supplier.controller.js';
 import { createServices } from './services/index.js';
 import { swaggerServe, swaggerSetup, sendOpenApiJson } from './docs/swagger.js';
 
@@ -50,6 +54,7 @@ export function createApp({
   trustProxy = false,
   logger = createLogger({ level: 'silent' }),
   includeTestRoutes = false,
+  hasActiveProducts,
   models,
   services,
   loginLimiter,
@@ -114,6 +119,7 @@ export function createApp({
 
   const resolvedServices = services ?? createServices({
     jwtSecret,
+    hasActiveProducts,
     models: models ?? {}
   });
   const authController = createAuthController({
@@ -123,6 +129,12 @@ export function createApp({
     cookieOptions
   });
   const userController = createUserController({ userService: resolvedServices.userService });
+  const categoryController = createCategoryController({
+    categoryService: resolvedServices.categoryService
+  });
+  const supplierController = createSupplierController({
+    supplierService: resolvedServices.supplierService
+  });
   const authenticate = createAuthenticate({
     tokenService: resolvedServices.tokenService,
     sessionService: resolvedServices.sessionService,
@@ -142,6 +154,19 @@ export function createApp({
   }));
   app.use('/api/users', createUserRouter({
     userController,
+    authenticate,
+    authorize,
+    csrf
+  }));
+
+  app.use('/api/categories', createCategoryRouter({
+    categoryController,
+    authenticate,
+    authorize,
+    csrf
+  }));
+  app.use('/api/suppliers', createSupplierRouter({
+    supplierController,
     authenticate,
     authorize,
     csrf

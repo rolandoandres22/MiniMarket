@@ -87,6 +87,44 @@ function jsonBody(schemaRef, example) {
   };
 }
 
+const errorContentDetailed = (code, message, details) => ({
+  'application/json': {
+    schema: { $ref: '#/components/schemas/ErrorResponse' },
+    example: { error: { code, message, details } }
+  }
+});
+
+const catalogIdParam = (entity) => ({
+  name: 'id',
+  in: 'path',
+  required: true,
+  description: `ObjectId de ${entity}`,
+  schema: { type: 'string', example: '507f1f77bcf86cd799439011' }
+});
+
+const isActiveFilterParam = {
+  name: 'isActive',
+  in: 'query',
+  required: false,
+  description: 'Filtra por estado activo',
+  schema: { type: 'boolean' }
+};
+
+const qParam = {
+  name: 'q',
+  in: 'query',
+  required: false,
+  description: 'Búsqueda parcial e insensible a mayúsculas, de hasta 100 caracteres',
+  schema: { type: 'string', maxLength: 100, example: 'lact' }
+};
+
+const catalogListParams = [...pageParams, isActiveFilterParam, qParam];
+
+const catalogOk = (schemaRef, description) => ({
+  description,
+  content: { 'application/json': { schema: { $ref: `#/components/schemas/${schemaRef}` } } }
+});
+
 export const openApiSpec = {
   openapi: '3.0.3',
   info: {
@@ -96,7 +134,9 @@ export const openApiSpec = {
       'API REST para la gestión y ventas de una sucursal de minimercado. ' +
       'Módulo 01: base HTTP, seguridad, salud y documentación. ' +
       'Módulo 02: autenticación con JWT en cookie HTTPOnly, sesiones revocables, ' +
-      'roles, perfil propio y gestión administrativa de empleados.\n\n' +
+      'roles, perfil propio y gestión administrativa de empleados. ' +
+      'Módulo 03: catálogos de categorías y proveedores con baja lógica, ' +
+      'unicidad y listados paginados.\n\n' +
       '## Autenticación y CSRF\n' +
       'El login emite `minimarket_session` (HTTPOnly, `Path=/api`, `SameSite=Lax`, ' +
       '`Secure` en producción, 8 h) y `XSRF-TOKEN` (legible por JavaScript, ' +
@@ -114,7 +154,9 @@ export const openApiSpec = {
   tags: [
     { name: 'Sistema', description: 'Estado y disponibilidad del servicio' },
     { name: 'Autenticación', description: 'Login, logout, perfil y contraseña propia' },
-    { name: 'Usuarios', description: 'Gestión administrativa de empleados (solo admin)' }
+    { name: 'Usuarios', description: 'Gestión administrativa de empleados (solo admin)' },
+    { name: 'Categorías', description: 'Catálogo de categorías (admin y seller)' },
+    { name: 'Proveedores', description: 'Catálogo de proveedores (admin y seller)' }
   ],
   paths: {
     '/api/health': {
@@ -391,6 +433,232 @@ export const openApiSpec = {
           }
         }
       }
+    },
+    '/api/categories': {
+      get: {
+        tags: ['Categorías'],
+        summary: 'Listar categorías',
+        description:
+          'Requiere sesión válida de admin o seller; GET no exige CSRF. ' +
+          'Orden estable: `createdAt` descendente con desempate por `_id`.',
+        operationId: 'listCategories',
+        security: sessionSecurity,
+        parameters: catalogListParams,
+        responses: {
+          ...responses(200, 400, 401, 403, 429, 500),
+          200: catalogOk('CategoryList', 'Página de categorías')
+        }
+      },
+      post: {
+        tags: ['Categorías'],
+        summary: 'Crear categoría',
+        description:
+          'Requiere CSRF. `nameNormalized` se deriva en el servidor y no se devuelve. ' +
+          'El nombre normalizado es único aun entre categorías inactivas.',
+        operationId: 'createCategory',
+        security: sessionAndCsrfSecurity,
+        requestBody: jsonBody('CreateCategoryRequest', {
+          name: 'Bebidas',
+          description: 'Bebidas frías y calientes'
+        }),
+        responses: {
+          ...responses(201, 400, 401, 403, 409, 429, 500),
+          201: catalogOk('Category', 'Categoría creada'),
+          409: {
+            description: 'Nombre normalizado duplicado (409 CONFLICT)',
+            content: errorContentDetailed('CONFLICT', 'Ya existe una categoría con ese nombre', [
+              { field: 'name', message: 'El nombre ya está registrado' }
+            ])
+          }
+        }
+      }
+    },
+    '/api/categories/{id}': {
+      parameters: [catalogIdParam('categoría')],
+      get: {
+        tags: ['Categorías'],
+        summary: 'Detalle de categoría',
+        description: 'Requiere sesión válida de admin o seller.',
+        operationId: 'getCategory',
+        security: sessionSecurity,
+        responses: {
+          ...responses(200, 400, 401, 403, 404, 429, 500),
+          200: catalogOk('Category', 'Categoría encontrada')
+        }
+      },
+      patch: {
+        tags: ['Categorías'],
+        summary: 'Editar categoría',
+        description:
+          'Requiere CSRF. Acepta solo `name` y `description`. ' +
+          'Enviar `isActive` responde 400; el estado solo cambia por `/status`.',
+        operationId: 'updateCategory',
+        security: sessionAndCsrfSecurity,
+        requestBody: jsonBody('UpdateCategoryRequest', { name: 'Bebidas frías' }),
+        responses: {
+          ...responses(200, 400, 401, 403, 404, 409, 429, 500),
+          200: catalogOk('Category', 'Categoría actualizada'),
+          400: {
+            description: 'Campo no editable, por ejemplo `isActive` (400 VALIDATION_ERROR)',
+            content: errorContentDetailed(
+              'VALIDATION_ERROR',
+              'Datos inválidos',
+              [{ field: 'isActive', message: 'El estado solo se cambia mediante PATCH /api/categories/:id/status' }]
+            )
+          }
+        }
+      }
+    },
+    '/api/categories/{id}/status': {
+      parameters: [catalogIdParam('categoría')],
+      patch: {
+        tags: ['Categorías'],
+        summary: 'Activar o desactivar categoría',
+        description:
+          'Requiere CSRF. Única ruta que modifica `isActive`. ' +
+          'La desactivación consulta el puerto inyectable de productos activos: ' +
+          'con productos activos responde 409; sin adaptador real también responde 409 (fail-closed). ' +
+          'Sin borrado físico, cascadas ni reasignaciones.',
+        operationId: 'setCategoryStatus',
+        security: sessionAndCsrfSecurity,
+        requestBody: jsonBody('StatusRequest', { isActive: false }),
+        responses: {
+          ...responses(200, 400, 401, 403, 404, 409, 429, 500),
+          200: catalogOk('Category', 'Estado actualizado'),
+          409: {
+            description: 'No se puede desactivar (409 CONFLICT)',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/ErrorResponse' },
+                examples: {
+                  activeProducts: {
+                    value: {
+                      error: {
+                        code: 'CONFLICT',
+                        message: 'La categoría tiene productos activos',
+                        details: [
+                          {
+                            field: 'isActive',
+                            message: 'No se puede desactivar una categoría con productos activos'
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  verificationUnavailable: {
+                    value: {
+                      error: {
+                        code: 'CONFLICT',
+                        message: 'Verificación de productos activos no disponible',
+                        details: [
+                          {
+                            field: 'isActive',
+                            message: 'Verificación de productos activos no disponible'
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    '/api/suppliers': {
+      get: {
+        tags: ['Proveedores'],
+        summary: 'Listar proveedores',
+        description:
+          'Requiere sesión válida de admin o seller; GET no exige CSRF. ' +
+          '`q` busca sobre `businessName` y CUIT normalizado.',
+        operationId: 'listSuppliers',
+        security: sessionSecurity,
+        parameters: catalogListParams,
+        responses: {
+          ...responses(200, 400, 401, 403, 429, 500),
+          200: catalogOk('SupplierList', 'Página de proveedores')
+        }
+      },
+      post: {
+        tags: ['Proveedores'],
+        summary: 'Crear proveedor',
+        description:
+          'Requiere CSRF. CUIT opcional con o sin guiones; se persisten solo 11 dígitos válidos. ' +
+          'El CUIT informado es único; ausente, `null` y `""` comparten el mismo estado de ausencia.',
+        operationId: 'createSupplier',
+        security: sessionAndCsrfSecurity,
+        requestBody: jsonBody('CreateSupplierRequest', {
+          businessName: 'Distribuidora Norte',
+          cuit: '20-12345678-6',
+          phone: '3815551234',
+          email: 'ventas@distribuidora.local'
+        }),
+        responses: {
+          ...responses(201, 400, 401, 403, 409, 429, 500),
+          201: catalogOk('Supplier', 'Proveedor creado'),
+          409: {
+            description: 'CUIT duplicado (409 CONFLICT)',
+            content: errorContentDetailed('CONFLICT', 'Ya existe un proveedor con ese CUIT', [
+              { field: 'cuit', message: 'El CUIT ya está registrado' }
+            ])
+          }
+        }
+      }
+    },
+    '/api/suppliers/{id}': {
+      parameters: [catalogIdParam('proveedor')],
+      get: {
+        tags: ['Proveedores'],
+        summary: 'Detalle de proveedor',
+        description: 'Requiere sesión válida de admin o seller.',
+        operationId: 'getSupplier',
+        security: sessionSecurity,
+        responses: {
+          ...responses(200, 400, 401, 403, 404, 429, 500),
+          200: catalogOk('Supplier', 'Proveedor encontrado')
+        }
+      },
+      patch: {
+        tags: ['Proveedores'],
+        summary: 'Editar proveedor',
+        description:
+          'Requiere CSRF. No acepta `isActive`: ese campo solo cambia por `/status`. ' +
+          'No se exige unicidad de razón social, email ni teléfono.',
+        operationId: 'updateSupplier',
+        security: sessionAndCsrfSecurity,
+        requestBody: jsonBody('UpdateSupplierRequest', { phone: '3815559999' }),
+        responses: {
+          ...responses(200, 400, 401, 403, 404, 409, 429, 500),
+          200: catalogOk('Supplier', 'Proveedor actualizado'),
+          400: {
+            description: 'Campo no editable, por ejemplo `isActive` (400 VALIDATION_ERROR)',
+            content: errorContentDetailed(
+              'VALIDATION_ERROR',
+              'Datos inválidos',
+              [{ field: 'isActive', message: 'El estado solo se cambia mediante PATCH /api/suppliers/:id/status' }]
+            )
+          }
+        }
+      }
+    },
+    '/api/suppliers/{id}/status': {
+      parameters: [catalogIdParam('proveedor')],
+      patch: {
+        tags: ['Proveedores'],
+        summary: 'Activar o desactivar proveedor',
+        description:
+          'Requiere CSRF. Única ruta que modifica `isActive`. ' +
+          'Un proveedor inactivo puede seguir referenciado: no hay borrado, cascadas ni reasignación automática.',
+        operationId: 'setSupplierStatus',
+        security: sessionAndCsrfSecurity,
+        requestBody: jsonBody('StatusRequest', { isActive: false }),
+        responses: {
+          ...responses(200, 400, 401, 403, 404, 409, 429, 500),
+          200: catalogOk('Supplier', 'Estado actualizado')
+        }
+      }
     }
   },
   components: {
@@ -407,7 +675,7 @@ export const openApiSpec = {
         name: 'X-CSRF-Token',
         description:
           'Debe repetir exactamente el valor de la cookie `XSRF-TOKEN`. ' +
-          'Se exige en POST/PUT/PATCH/DELETE autenticados, salvo login.'
+          'Se exige en POST y PATCH autenticados, salvo login.'
       }
     },
     headers: {
@@ -560,6 +828,105 @@ export const openApiSpec = {
           }
         }
       },
+      Category: {
+        type: 'object',
+        description: '`nameNormalized` es interno y nunca se devuelve.',
+        required: ['id', 'name', 'isActive', 'createdAt', 'updatedAt'],
+        properties: {
+          id: { type: 'string', example: '507f1f77bcf86cd799439011' },
+          name: { type: 'string', minLength: 1, maxLength: 100, example: 'Bebidas' },
+          description: { type: 'string', maxLength: 500, example: 'Bebidas frías y calientes' },
+          isActive: { type: 'boolean', example: true },
+          createdAt: { type: 'string', format: 'date-time' },
+          updatedAt: { type: 'string', format: 'date-time' }
+        }
+      },
+      CategoryList: {
+        type: 'object',
+        required: ['items', 'page', 'limit', 'total', 'totalPages'],
+        properties: {
+          items: { type: 'array', items: { $ref: '#/components/schemas/Category' } },
+          page: { type: 'integer', example: 1 },
+          limit: { type: 'integer', example: 20 },
+          total: { type: 'integer', example: 42 },
+          totalPages: { type: 'integer', example: 3 }
+        }
+      },
+      CreateCategoryRequest: {
+        type: 'object',
+        required: ['name'],
+        properties: {
+          name: { type: 'string', minLength: 1, maxLength: 100, example: 'Bebidas' },
+          description: { type: 'string', maxLength: 500 },
+          isActive: { type: 'boolean', default: true }
+        }
+      },
+      UpdateCategoryRequest: {
+        type: 'object',
+        minProperties: 1,
+        description: 'No acepta `isActive`; use `/status`.',
+        properties: {
+          name: { type: 'string', minLength: 1, maxLength: 100 },
+          description: { type: 'string', maxLength: 500 }
+        }
+      },
+      Supplier: {
+        type: 'object',
+        required: ['id', 'businessName', 'isActive', 'createdAt', 'updatedAt'],
+        properties: {
+          id: { type: 'string', example: '507f1f77bcf86cd799439011' },
+          businessName: { type: 'string', minLength: 1, maxLength: 150, example: 'Distribuidora Norte' },
+          cuit: { type: 'string', description: '11 dígitos sin guiones; ausente si no se informó', example: '20123456786' },
+          phone: { type: 'string', maxLength: 30, example: '3815551234' },
+          email: { type: 'string', format: 'email', example: 'ventas@distribuidora.local' },
+          address: { type: 'string', maxLength: 200 },
+          notes: { type: 'string', maxLength: 1000 },
+          isActive: { type: 'boolean', example: true },
+          createdAt: { type: 'string', format: 'date-time' },
+          updatedAt: { type: 'string', format: 'date-time' }
+        }
+      },
+      SupplierList: {
+        type: 'object',
+        required: ['items', 'page', 'limit', 'total', 'totalPages'],
+        properties: {
+          items: { type: 'array', items: { $ref: '#/components/schemas/Supplier' } },
+          page: { type: 'integer', example: 1 },
+          limit: { type: 'integer', example: 20 },
+          total: { type: 'integer', example: 42 },
+          totalPages: { type: 'integer', example: 3 }
+        }
+      },
+      CreateSupplierRequest: {
+        type: 'object',
+        required: ['businessName'],
+        properties: {
+          businessName: { type: 'string', minLength: 1, maxLength: 150 },
+          cuit: { type: 'string', description: '11 dígitos, con o sin guiones' },
+          phone: { type: 'string', minLength: 1, maxLength: 30 },
+          email: { type: 'string', format: 'email', maxLength: 254 },
+          address: { type: 'string', minLength: 1, maxLength: 200 },
+          notes: { type: 'string', maxLength: 1000 },
+          isActive: { type: 'boolean', default: true }
+        }
+      },
+      UpdateSupplierRequest: {
+        type: 'object',
+        minProperties: 1,
+        description: 'No acepta `isActive`; use `/status`.',
+        properties: {
+          businessName: { type: 'string', minLength: 1, maxLength: 150 },
+          cuit: {
+            type: 'string',
+            nullable: true,
+            description: 'Enviar null o cadena vacía para dejar el proveedor sin CUIT'
+          },
+          phone: { type: 'string', minLength: 1, maxLength: 30 },
+          email: { type: 'string', format: 'email', maxLength: 254 },
+          address: { type: 'string', minLength: 1, maxLength: 200 },
+          notes: { type: 'string', maxLength: 1000 }
+        }
+      },
       StatusRequest: {
         type: 'object',
         required: ['isActive'],
@@ -586,7 +953,9 @@ export const openApiSpec = {
         content: errorContent('NOT_FOUND', 'Recurso no encontrado')
       },
       Conflict: {
-        description: 'Conflicto: email duplicado o último administrador (409 CONFLICT)',
+        description:
+          'Conflicto: email duplicado, último administrador, nombre de categoría o CUIT duplicados, ' +
+          'o verificación de productos no disponible (409 CONFLICT)',
         content: errorContent('CONFLICT', 'Conflicto con el estado actual del recurso')
       },
       RateLimited: {
