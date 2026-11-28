@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+
 const NODE_ENVIRONMENTS = ['development', 'test', 'production'];
 const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'];
 const DEFAULT_PORT = 3000;
@@ -50,21 +52,77 @@ function parsePositiveInteger(rawValue, fallback, name, errors) {
   return value;
 }
 
-function parseBoolean(rawValue, fallback, name, errors) {
+/**
+ * Acepta solo `false` o una lista explícita de IP/CIDR del proxy inverso.
+ * Rechaza `true` y los saltos numéricos: sin una topología verificada,
+ * cualquiera de los dos permite que un cliente suplante `X-Forwarded-For`.
+ */
+function parseTrustProxy(rawValue, errors) {
   if (rawValue === undefined || rawValue === '') {
-    return fallback;
-  }
-
-  if (rawValue === 'true') {
-    return true;
-  }
-
-  if (rawValue === 'false') {
     return false;
   }
 
-  errors.push(`${name} debe ser true o false.`);
-  return fallback;
+  if (typeof rawValue !== 'string') {
+    errors.push('TRUST_PROXY debe ser false o una lista de IP/CIDR separadas por comas.');
+    return false;
+  }
+
+  const value = rawValue.trim();
+  if (value === 'false') {
+    return false;
+  }
+
+  if (value === 'true') {
+    errors.push('TRUST_PROXY=true no está permitido; use una lista explícita de IP/CIDR confiables.');
+    return false;
+  }
+
+  if (/^\d+$/.test(value)) {
+    errors.push('TRUST_PROXY no admite saltos numéricos; use una lista explícita de IP/CIDR confiables.');
+    return false;
+  }
+
+  const entries = value.split(',').map((item) => item.trim());
+  if (entries.some((item) => item === '')) {
+    errors.push('TRUST_PROXY contiene una entrada vacía.');
+    return false;
+  }
+
+  const trusted = [];
+  for (const entry of entries) {
+    const separator = entry.lastIndexOf('/');
+    const address = separator === -1 ? entry : entry.slice(0, separator);
+    const version = isIP(address);
+
+    if (version === 0) {
+      errors.push('TRUST_PROXY contiene una dirección IP inválida.');
+      continue;
+    }
+
+    if (separator !== -1) {
+      const rawPrefix = entry.slice(separator + 1);
+      const maxPrefix = version === 4 ? 32 : 128;
+
+      if (!/^\d+$/.test(rawPrefix)) {
+        errors.push('TRUST_PROXY contiene un prefijo CIDR inválido.');
+        continue;
+      }
+
+      const prefixLength = Number(rawPrefix);
+      if (prefixLength < 1 || prefixLength > maxPrefix) {
+        errors.push('TRUST_PROXY contiene un prefijo CIDR fuera de rango.');
+        continue;
+      }
+    }
+
+    trusted.push(entry);
+  }
+
+  if (trusted.length === 0) {
+    return false;
+  }
+
+  return Object.freeze([...new Set(trusted)]);
 }
 
 function parseOptionalText(rawValue, name, errors, { maxLength = 254, pattern } = {}) {
@@ -256,7 +314,7 @@ export function loadEnv(rawEnv = {}) {
     errors.push(`LOG_LEVEL debe ser uno de: ${LOG_LEVELS.join(', ')}.`);
   }
 
-  const trustProxy = parseBoolean(rawEnv.TRUST_PROXY, false, 'TRUST_PROXY', errors);
+  const trustProxy = parseTrustProxy(rawEnv.TRUST_PROXY, errors);
 
   if (errors.length > 0) {
     throw new ConfigError(errors);

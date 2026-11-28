@@ -1,3 +1,5 @@
+import { conflict } from './httpError.js';
+
 /**
  * Ejecuta una transacción completa y la reintenta ante errores transitorios.
  * El callback se vuelve a ejecutar desde cero: lecturas, comprobaciones y
@@ -19,9 +21,33 @@ export function isTransientError(error) {
   return typeof error.message === 'string' && error.message.includes('TransientTransactionError');
 }
 
+/** Solo los códigos exactos de WriteConflict habilitan la traducción a 409. */
+export function isWriteConflictError(error) {
+  if (!error) {
+    return false;
+  }
+
+  if (error.code === 112 || error.codeName === 'WriteConflict') {
+    return true;
+  }
+
+  const writeConcernError = error.writeConcernError;
+  return (
+    writeConcernError?.code === 112 || writeConcernError?.codeName === 'WriteConflict'
+  );
+}
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function withTransaction(connection, callback, { maxRetries = 5, delayMs = 20 } = {}) {
+/**
+ * `translateWriteConflict` es opcional y está desactivado por defecto para no
+ * alterar la semántica de 02-auth. Solo se activa en 04-productos (ADR-032/033).
+ */
+export async function withTransaction(
+  connection,
+  callback,
+  { maxRetries = 5, delayMs = 20, translateWriteConflict = false } = {}
+) {
   for (let attempt = 1; ; attempt += 1) {
     const session = await connection.startSession();
 
@@ -37,9 +63,14 @@ export async function withTransaction(connection, callback, { maxRetries = 5, de
         // El abort falla si la transacción ya fue finalizada por el servidor.
       }
 
-      if (isTransientError(error) && attempt <= maxRetries) {
+      const transient = isTransientError(error);
+      if (transient && attempt <= maxRetries) {
         await sleep(delayMs * attempt);
         continue;
+      }
+
+      if (transient && translateWriteConflict && isWriteConflictError(error)) {
+        throw conflict('Conflicto de concurrencia');
       }
 
       throw error;

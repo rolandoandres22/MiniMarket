@@ -1,0 +1,149 @@
+# Tareas: Productos y cálculo de precios
+
+## Implementación
+- [x] Normalizador de barcode: `trim()` → NFKC → `toUpperCase()` y validación `^[A-Z0-9_-]{1,64}$`, sin EAN/UPC.
+- [x] Campo público `barcode` normalizado y clave interna `barcodeNormalized` excluida de JSON.
+- [x] Índice único global sobre `barcodeNormalized`, incluidos inactivos, con `409 CONFLICT` y detalle `barcode`.
+- [x] `GET /api/products/barcode/:code`: normalización, búsqueda exacta en activos e inactivos, `404`/`400`.
+- [x] Edición de barcode por `PATCH /api/products/:id` con `expectedVersion`, incremento único y no-op sin `updatedAt`.
+- [x] Ausencia de `DELETE` físico y conservación de referencias y snapshots al cambiar el código.
+- [x] Campos ADR-004: `pricingMode`, `costPriceCents`, `profitPercentage`, `salePriceCents`, `version` y timestamps.
+- [x] Validadores de centavos ARS: enteros `0..999999999`, sin negativos ni tipos incorrectos.
+- [x] Validadores de `pricingMode`, `profitPercentage` (`0..1000.00`, ≤2 decimales) y campos incompatibles por modalidad.
+- [x] ADR-035: validar `profitPercentage` como número JSON, rechazando cadenas, rango fuera de `0..1000`, más de dos decimales, `null` en `CALCULATED` y número en `MANUAL`, sin redondeo automático ni `422`.
+- [x] ADR-035: convertir el porcentaje a centésimas desde la representación decimal canónica (`String(value)` con expansión de exponencial) mediante dígitos o BigInt escalado, sin `Math.round(value * 100)` ni tolerancias arbitrarias.
+- [x] ADR-035: usar `P` entero en la fórmula intacta de ADR-004, con half-up único aplicado solo al precio calculado.
+- [x] ADR-035: persistir opcionalmente el entero escalado como campo técnico oculto, sin exponerlo en JSON ni en OpenAPI.
+- [x] ADR-035: serializar `profitPercentage` como número sin ceros decimales finales (`20.50` → `20.5`).
+- [x] ADR-035: recálculo y transiciones `CALCULATED` ↔ `MANUAL` con conversión exacta y persistencia atómica; ante validación fallida no modificar producto, `version` ni `updatedAt`.
+- [x] ADR-035: validar el precio resultante contra el límite `999999999` antes de persistir, con la conversión exacta ya aplicada.
+- [x] ADR-035: responder `400 VALIDATION_ERROR` con detalle `profitPercentage` y el sobre de ADR-008 ante cualquier porcentaje inválido, sin incremento de versión.
+- [x] Cálculo exacto: `P` entero, half-up único, validación del resultado antes de persistir.
+- [x] Alta `CALCULATED`: servidor calcula el precio y rechaza `salePriceCents` del cliente.
+- [x] Alta `MANUAL`: precio explícito, costo opcional/`null`, porcentaje `null`.
+- [x] Recálculo automático por cambio de costo o porcentaje en `CALCULATED`.
+- [x] Transición `CALCULATED → MANUAL` atómica con precio explícito y porcentaje `null`.
+- [x] Transición `MANUAL → CALCULATED` atómica con costo y porcentaje explícitos y precio calculado.
+- [x] Persistencia atómica de precio y modalidad sin escrituras parciales ante validaciones fallidas.
+- [x] `expectedVersion` obligatorio en PATCH y `/status`, `409 CONFLICT` por discrepancia y sin incremento en no-op o errores.
+- [x] `categoryId` obligatorio y existente: `404 NOT_FOUND` si no existe y `409 CONFLICT` si una asignación nueva usa categoría inactiva.
+- [x] Activación y reactivación solo con categoría activa; edición comercial de producto inactivo con categoría inactiva sin reasignar.
+- [x] `suppliers` vacío con `primarySupplier: null`; principal perteneciente a la lista, sin duplicados y referencias existentes.
+- [x] Nuevas asociaciones y nuevo principal activos; conservación de referencias y principal ante desactivación posterior, sin cascadas.
+- [x] `PATCH /api/products/:id/status` para `isActive` con `expectedVersion`; rechazo de `isActive` en PATCH comercial con `400`.
+- [x] Validación contra el estado final y persistencia atómica de relaciones con incremento único; no-op sin `updatedAt`; rechazos sin escritura parcial.
+- [x] Coordinación concurrente entre productos y categorías con `409` a la operación perdedora; integración real de `hasActiveProducts(categoryId)` con su sesión.
+- [x] Campo técnico `guardRevision` en `Category`: oculto en JSON y OpenAPI, `$inc` con `timestamps: false`, sin modificar `updatedAt`.
+- [x] Escritura de control sobre Category antes de escribir Product en toda alta y toda reasignación efectiva de categoría, con producto activo o inactivo, y en activaciones; orden fijo Category → Product. Sin control en no-op ni en ediciones sin reasignación.
+- [x] Omisión de la escritura de control en no-op, ediciones que conservan la categoría y desactivaciones de producto.
+- [x] Firma `hasActiveProducts(categoryId, { session })` con segundo argumento opcional, conservando los dobles existentes y sin devolver `false` ante errores.
+- [x] `setStatus` de categoría envuelto en `withTransaction`: consulta al adaptador y escritura de `isActive` en la misma sesión, con fail-closed de ADR-027.
+- [x] Relectura de `isActive` y `version` y revalidación de `expectedVersion` en cada reintento; incremento y `updatedAt` solo en el commit confirmado.
+- [x] Opción acotada en `withTransaction` para traducir solo WriteConflict agotado a `409`, preservando `500` para otros transitorios y la semántica de 02.
+- [x] Construcción del adaptador real y de `productService` en `createServices`, sin importaciones cruzadas; prioridad adaptador explícito > `ProductModel` > `unavailable`.
+- [x] Cambios mínimos en código de 03 (modelo y servicio de categoría, puerto del adaptador y contenedor) sin modificar specs principales ni archivos archivados.
+- [x] Puerto `hasPendingOrders(productId, { session } = {})` con tri-estado y fail-closed; nunca devolver `false` ante error, excepción, ausencia o resultado inesperado.
+- [x] Campo técnico `pendingOrderGuardRevision` en Product: oculto en JSON y OpenAPI y rechazo de modificación directa con `400`.
+- [x] `/status`: consultar el puerto solo en la transición efectiva `true → false`, dentro de `withTransaction` y con la sesión de la operación.
+- [x] No-op sobre producto inactivo con versión vigente sin consulta ni cambio de `version`/`updatedAt`; reactivación sin consulta y con ADR-031 intacto.
+- [x] Desactivación efectiva con `expectedVersion`: `version` una sola vez, `updatedAt` actualizado y sin incremento adicional del contador técnico.
+- [x] Resolución del puerto en `createServices`: adaptador explícito > adaptador real de 08 > `unavailable`; `productService` sin importar `orderService`.
+- [x] Relectura de Product, estado, `expectedVersion` y nueva consulta al puerto en cada reintento; WriteConflict certeza → `409`, otros errores → `500`.
+- [x] Contrato para 08 (pendiente de implementación allí): escritura técnica tras validar producto activo y antes de persistir pedido, con orden determinista y sin escrituras parciales multiproducto.
+- [x] Preservación de snapshots de ventas y pedidos al bloquear o confirmar desactivaciones.
+- [x] `GET /api/products`: listado con filtros opcionales y paginación, sin admitir `q`.
+- [x] `GET /api/products/search`: `q` obligatorio y válido con los mismos filtros y paginación del listado.
+- [x] Registrar las rutas estáticas `search` y `barcode/:code` antes de `/:id` en Express.
+- [x] Validadores estrictos de `page` y `limit`: enteros positivos, default `1`/`20`, máximo `100`, sin notación exponencial ni valores no seguros.
+- [x] Validar `categoryId` y `supplierId` como ObjectId; filtrar por pertenencia a `suppliers`, incluidas las referencias conservadas con proveedores inactivos.
+- [x] Filtro `isActive` solo con las cadenas `"true"`/`"false"`; omisión incluye ambos estados; todos los filtros se combinan con AND.
+- [x] Búsqueda `q` solo sobre `name`: `trim()`, `1..100` caracteres, insensible a mayúsculas y con metacaracteres de regex escapados.
+- [x] Rechazar `q` en el listado, parámetros desconocidos y repetidos, con detalle por campo y sin `422`.
+- [x] Envelope `{ items, page, limit, total, totalPages }` con `ceil`, `0` sin coincidencias y orden `createdAt DESC, _id DESC`.
+- [x] Responder `200` con `items: []` para filtros sin coincidencias y páginas posteriores; ObjectId válido inexistente sin `404`.
+- [x] Consultas de solo lectura: sin cambios en `version`, `updatedAt`, contadores técnicos ni datos comerciales; sin campos internos en respuestas; `GET` exento de CSRF.
+- [x] Rechazo de `stock` en `PATCH /api/products/:id` y en `/status` con `400 VALIDATION_ERROR`, aun si coincide con el saldo persistido; conservar la búsqueda exacta de barcode de ADR-030.
+- [x] ADR-036: modelo `Product` con `name`, `description`, `stock` y `minStock`; `trim` y conteo de puntos de código Unicode, defaults de POST y esquema persistido sin `min: 0` para `stock`.
+- [x] ADR-036: validadores de POST para `name` 1..150, `description` 0..500 con default `""`, `stock` 0..999999999 con default `0` y `minStock` 0..999999999 con default `0`, usando `Number.isSafeInteger`.
+- [x] ADR-036: validadores de PATCH comercial para `name`, `description` y `minStock` con `expectedVersion`, no-op por equivalencia tras `trim` y rechazo de `minStock` en `/status`.
+- [x] ADR-036: rechazo de campos desconocidos o prohibidos y de validaciones fallidas con `details` por campo, sobre de ADR-008, sin `422` ni escrituras parciales.
+
+## Swagger y documentación
+- [x] Esquemas OpenAPI de `pricingMode`, campos de precio, `expectedVersion` y `version`.
+- [x] ADR-035: documentar `profitPercentage` como `type: 'number'`, `minimum: 0`, `maximum: 1000`, `multipleOf: 0.01` y `nullable: true` solo en `MANUAL`.
+- [x] ADR-035: documentar que no se aceptan cadenas decimales y que la salida no preserva ceros decimales finales.
+- [x] ADR-035: verificar que el entero escalado interno no aparece en esquemas, ejemplos ni respuestas.
+- [x] Documentar normalización de barcode, parámetro de búsqueda exacta y campo derivado oculto en OpenAPI.
+- [x] Documentar `/status`, `categoryId`, `suppliers`, `primarySupplier`, `isActive` y códigos `400`/`404`/`409` en OpenAPI.
+- [x] Verificar que `guardRevision` no aparece en los esquemas OpenAPI de categorías ni de productos.
+- [x] Verificar que `pendingOrderGuardRevision` tampoco aparece en JSON ni en los esquemas OpenAPI de productos.
+- [x] Documentar `page`, `limit`, `categoryId`, `supplierId`, `isActive` y `q` en ambos endpoints, con `400` y detalle por campo.
+- [x] Documentar el envelope paginado, `200` con `items: []`, `401`/`403` y la ausencia de campos técnicos en los esquemas de respuesta.
+- [x] Documentar el `409 CONFLICT` por pedido pendiente y por fail-closed en `/status`, con sobre de ADR-008 y sin `422`.
+- [x] Documentar `400`/`409`, sobre de error, CSRF y ausencia de `422` en las rutas de productos.
+- [x] ADR-036: documentar en OpenAPI `name` obligatorio de 1..150 puntos de código tras `trim`, `description` opcional con default `""` y 0..500, `stock` y `minStock` enteros `0..999999999` con default `0`; `stock` solo en POST y ausente en ambos esquemas de PATCH, con `400`/`409` y sin `422`.
+- [x] Actualizar README y `.env.example` solo si corresponde; no se prevén variables nuevas.
+
+## Pruebas automatizadas previstas
+- [x] ADR-035 unitarias: tipo JSON, cadenas rechazadas, `0`, `1000`, `1000.01`, `0.1`, `0.29`, `20.5`, `20.50`, `20.555`, `0.001` y `999.99`.
+- [x] ADR-035 unitarias: conversión exacta sin artefactos de punto flotante, equivalencias y notación exponencial por representación canónica.
+- [x] ADR-035 unitarias: rechazo sin tolerancias y `400 VALIDATION_ERROR` con sobre de ADR-008, sin `422`.
+- [x] ADR-035 integración: cálculo con `P` exacto, half-up único, límites y recálculo por cambio de porcentaje.
+- [x] ADR-035 integración: transiciones ambos sentidos con `CALCULATED` numérico y `MANUAL` nulo, sin escrituras parciales ni cambios de versión ante rechazos.
+- [x] ADR-035 contrato: esquema OpenAPI `number`, serialización sin ceros finales y ausencia del entero escalado.
+- [x] Creación con precio calculado y creación con precio manual.
+- [x] Recálculo por cambio de costo y por cambio de porcentaje.
+- [x] Transiciones en ambos sentidos, transiciones incompletas y campos incompatibles.
+- [x] Costo y precio cero, límites numéricos y porcentaje `1000.00`.
+- [x] Redondeo half-up en medio centavo y exactitud del cálculo intermedio.
+- [x] Precio calculado superior al máximo rechazado con `400 VALIDATION_ERROR`.
+- [x] Atomicidad: validación fallida sin modificar campos ni versión.
+- [x] Versionado: inicio en 1, incremento único, no-op, versión obsoleta y `expectedVersion` ausente.
+- [x] Barcode: formato, normalización, longitudes, ceros iniciales y rechazo de caracteres inválidos.
+- [x] Barcode: unicidad contra activos e inactivos, equivalencias normalizadas y `409` con detalle.
+- [x] Barcode: búsqueda exacta, `404`, `400` y ausencia de validación EAN/UPC.
+- [x] Barcode: edición atómica por versión, no-op sin `updatedAt`, colisiones y referencias históricas.
+- [x] Categoría inexistente `404`, inactiva `409`, reasignación en producto inactivo y activación bloqueada.
+- [x] Proveedores: lista vacía, principal fuera de lista, duplicados, inexistentes, nuevos inactivos y conservación ante desactivación.
+- [x] Reactivación con principal inactivo y sin reemplazo automático; advertencia futura delegada a 08.
+- [x] Separación PATCH comercial frente a `/status`, `isActive` rechazado, versión obsoleta y sin escrituras parciales.
+- [x] Concurrencia entre alta o activación de producto y baja de categoría con Atlas; omitir y reportar si no hay base.
+- [x] Carreras reales en base Atlas aislada para alta, activación y reasignación, con productos activos e inactivos, frente a baja de categoría, con aserción de los invariantes de ADR-031 y ADR-032.
+- [x] Carreras de productos inactivos: alta y reasignación frente a baja de categoría, verificando `409` si gana la baja y conservación de la referencia si gana la asignación.
+- [x] Regresión de concurrencia: fail-closed con `unavailable` y con error del adaptador, dobles sin `session`, `guardRevision` ausente en JSON y `updatedAt` de Category inalterado.
+- [x] Reintentos: relectura de versión y de `isActive`, incremento único, ausencia de escrituras parciales, WriteConflict agotado `409` frente a otros transitorios `500`.
+- [x] Regresión de activación y desactivación de categorías existentes sin cambios en el contrato público.
+- [x] ADR-033: desactivación sin pedidos permitida; uno y varios pendientes, `unavailable`, adaptador ausente, excepción y resultado inesperado dan `409` sin escribir.
+- [x] ADR-033: no-op sin consulta ni cambio de versión/timestamp; reactivación sin consulta; `expectedVersion` ausente u obsoleto.
+- [x] ADR-033: puerto recibe `productId` y la sesión transaccional; campo técnico oculto y modificación directa rechazada.
+- [x] ADR-033: prioridad del adaptador explícito sobre el real y ausencia de este último sin interpretarse como sin pedidos; sin importaciones cruzadas con 08.
+- [x] ADR-033: reintentos con relectura de estado, versión y pedidos; validación fallida sin escrituras parciales; WriteConflict agotado `409` frente a otros transitorios `500`.
+- [x] ADR-033: regresión de rutas y validaciones de productos y categorías; respuestas con sobre de ADR-008, sin `422`; snapshots preservados.
+- [x] PENDIENTE DE INTEGRACIÓN CON 08: escritura técnica sin cambios en `version`, `updatedAt` ni datos comerciales y pedidos multiproducto transaccionales en orden determinista.
+- [x] PENDIENTE DE INTEGRACIÓN CON 08: carreras desactivación ↔ creación de pedido pendiente e incorporación a pedido existente, con aserción de snapshots; omitir y reportar si no hay base Atlas.
+- [x] ADR-034 unitarias: defaults, límites, ObjectId, `isActive`, `q`, notación exponencial y parámetros desconocidos o repetidos.
+- [x] ADR-034 unitarias: escape de metacaracteres, `trim`, longitud y búsqueda insensible a mayúsculas solo sobre `name`.
+- [x] ADR-034 integración: filtros por categoría, proveedor principal, secundario e inactivo, combinación AND y ObjectId inexistente con `200` vacío.
+- [x] ADR-034 integración: orden `createdAt DESC, _id DESC`, `total`, `totalPages`, resultados vacíos y páginas posteriores a la última.
+- [x] ADR-034 contrato: envelope, `401`/`403`, `GET` sin CSRF, ausencia de campos técnicos y ausencia de escrituras o incrementos.
+- [x] ADR-034 contrato: precedencia de `search` y `barcode/:code` sobre `/:id` y rechazo de `q` en el listado.
+- [x] CSRF y respuestas `401`/`403`/`404`/`409`/`500` con el sobre de ADR-008, sin `422`.
+- [x] ADR-036 unitarias: `name` obligatorio, `trim`, 1..150 puntos de código Unicode, caracteres permitidos, unicidad no exigida, tipos inválidos y nombres vacíos; PATCH efectivo con incremento único y equivalente tras `trim` como no-op.
+- [x] ADR-036 unitarias: `description` con default `""`, `trim`, 0..500 puntos de código, cadena vacía permitida, `null`/tipos inválidos rechazados y semántica de PATCH omitido, limpieza con `""` y no-op.
+- [x] ADR-036 unitarias: `stock` en POST con default `0`, límites `0..999999999`, `Number.isSafeInteger`, rechazo de negativos, decimales, cadenas, `null`, no seguros y fuera de rango, sin crear movimientos de 05.
+- [x] ADR-036 unitarias: `minStock` con default `0`, límites `0..999999999`, tipos inválidos rechazados y ausencia de relación `minStock <= stock`.
+- [x] ADR-036 integración: PATCH de `name`, `description` y `minStock` con `expectedVersion` vigente, incremento único de `version`, `updatedAt` actualizado, no-op por equivalencia y `409 CONFLICT` por versión obsoleta.
+- [x] ADR-036 integración: `stock` rechazado con `400` en PATCH comercial y `/status` aun si coincide con el persistido, sin escrituras parciales ni consulta al puerto de pedidos; campos desconocidos o prohibidos y varios errores con `details` por campo.
+- [x] ADR-036 contrato: OpenAPI con tipos, límites, defaults y sobre de ADR-008, ausencia de `stock` en los esquemas de PATCH y ausencia de `422`.
+- [x] ADR-036 integración: alta con saldo inicial y categoría activa conserva la coordinación Category → Product de ADR-032, no genera `StockMovement` y preserva barcode, proveedores y precios; dependencia con 05 documentada como pendiente.
+- [x] PENDIENTE DE INTEGRACIÓN CON 05: verificar que los movimientos autorizados partan del saldo inicial persistido, puedan producir saldo negativo y no reescriban datos históricos de 04; omitir y reportar si el módulo 05 o la base Atlas no están disponibles.
+- [x] A2: alta con `pricingMode`, `version: 1` y timestamps; transición a `CALCULATED` sin costo o porcentaje con rechazo `400` y sin escrituras parciales; no-op de `/status` sobre producto ya activo; snapshots con nombre, costo, porcentaje, modalidad y precio intactos; `409` con detalle `categoryId` en activación o reactivación; `403` por rol insuficiente en barcode.
+- [x] A2: `expectedVersion` ausente, con tipo incorrecto, no entero, no seguro o inválido da `400`; versión obsoleta da `409` aunque el cambio sea equivalente al persistido; conservar `version` y `updatedAt` en no-op y rechazos.
+- [x] M6: `q` de 1 y 100 caracteres aceptado y de 101 rechazado; `limit` negativo; `page` y `limit` fuera del rango de enteros seguros; ObjectId mal formado en creación y edición de productos, todos con `400` y detalle por campo, sin `422`.
+- [x] M6: WriteConflict confirmado agotado da `409 CONFLICT` y otros errores de infraestructura dan `500 INTERNAL_ERROR`, ambos con el sobre de ADR-008 y sin detalles internos.
+- [x] Pruebas de integración con Atlas para transacciones; omitir y reportar la limitación si no hay base.
+
+## Validación SDD
+- [x] Confirmar que la implementación satisface todos los escenarios de `specs/productos-precios/spec.md` de este cambio.
+- [x] Completar evidencia en `modules/04-productos.md`, incluida la de ADR-036; no marcar pruebas sin ejecutarlas.
+- [x] Registrar desviaciones en `reference/07-registro-de-decisiones.md` y revisar diff y dependencias antes de archivar.

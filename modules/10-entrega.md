@@ -1,6 +1,6 @@
 # Módulo 10 — Verificación general y documentación
 
-**Estado:** pendiente | **Objetivo:** Auditoría final integral contra consigna y specs.
+**Estado:** completado (15/15) | **Objetivo:** Auditoría final integral contra consigna y specs.
 
 ## Requisitos de origen
 Consultar `reference/01-requisitos.md` y `reference/04-datos-y-reglas.md`, además del contrato `reference/03-contratos-api.md`. No reinterpretar permisos ni reglas aprobadas.
@@ -9,22 +9,186 @@ Consultar `reference/01-requisitos.md` y `reference/04-datos-y-reglas.md`, adem�
 Antes de codificar, registrar archivos involucrados, modelos/índices, endpoints/autorización, atomicidad y errores pertinentes. Referencia: `reference/02-arquitectura.md`.
 
 ## Tareas de implementación
-- [ ] Auditar rutas, modelos, permisos, reglas, transacciones, claves de idempotencia.
-- [ ] Completar Swagger de todos los endpoints y respuestas de error.
+- [x] Auditar rutas, modelos, permisos, reglas, transacciones, claves de idempotencia.
+- [x] Completar Swagger de todos los endpoints y respuestas de error.
 - [ ] README, `.env.example`, seed y despliegue futuro.
-- [ ] Ejecutar suite de tests y documentar comandos y resultados reales.
+- [x] Ejecutar suite de tests y documentar comandos y resultados reales.
 - [ ] Revisar seguridad de cookies, CSRF, 404/global, logging y rate limits.
 - [ ] Preparar breve guía de defensa oral de decisiones y límites.
 
 ## Pruebas de aceptación
 - [ ] README permite instalación de cero.
-- [ ] Tests ejecutados con resultados reales.
-- [ ] Ninguna funcionalidad nueva no acordada.
+- [x] Tests ejecutados con resultados reales.
+- [x] Ninguna funcionalidad nueva no acordada.
 
-## Evidencia de verificación (llenar por el agente)
-- Fecha:
-- Archivos cambiados:
-- Comandos ejecutados y salida relevante:
-- Pruebas pasadas/fallidas/no ejecutadas:
-- Desviaciones/ADR:
-- Pendientes para siguiente módulo:
+## Evidencia de verificación (D30 — 2026-11-27)
+
+- **Fecha y alcance:** 2026-11-27. Primer incremento controlado de `10-entrega`; solo T1, T3, T5, T9 y T11. Sin producción, pruebas, OpenAPI, contratos ni dependencias modificadas. Sin Git de escritura ni archivado.
+- **Estado inicial:** `main`, HEAD `245bc7329bbd69e64ae64eb7e146f61df43e751d`; `git status --porcelain=v1` = 212 entradas (24 M / 20 D / 168 ?? / 0 staging); `openspec list` → `07-tickets 31/32`, `10-entrega 0/15`; 8 changes archivados y 8 specs base. Comparación contra el manifiesto D29: único hash distinto `openspec/specs/reportes/spec.md` (cambio autorizado en D29).
+- **Respaldo:** `C:/Users/MaxPower117/Desktop/Backend/TP-FINAL-POS-D29-PRE-D30-BACKUP-20261127`, 334 archivos, `MANIFEST.sha256` SHA-256 `8c072dadba4d51e2ba3083282d247150fecce08c52d96087ec23a26033440d5d`. Verificado: 0 ausentes, 0 hashes diferentes, 0 extraños, 0 `.env` real, 45 respaldos previos preservados.
+- **Archivos cambiados en D30:** `README.md`, `GUIA_WINDOWS.md`, este ficha, `openspec/changes/10-entrega/tasks.md` (solo casilla T3) y el anexo nuevo `docs/ANEXO_AUDITORIA_ENTREGA_D30.md`. `.env.example` permanece intacto: las 14 variables de `src/config/env.js` están presentes y las descripciones son correctas.
+- **Comandos ejecutados y salida relevante:** `git status --porcelain=v1`, `git diff --cached --name-only`, `git rev-parse HEAD`, `openspec list`, verificación de 334 hashes contra D29; inventario doble (`git ls-files --cached` + `--others --exclude-standard` y `find`) con 334/334 coincidencias; `tar`/`sha256sum` para respaldo y manifiesto; dos pruebas focales con `node --input-type=module` sobre `createApp` en servidor efímero `127.0.0.1` (sin MongoDB). Resultados: `TRUST_PROXY=false` → 200; `TRUST_PROXY=true` → 200 (el error `ERR_ERL_PERMISSIVE_TRUST_PROXY` se registra en stderr, no genera 500); con `rateLimitMax=1`, XFF distintos → 200/200 y XFF repetido → 200/429.
+- **Auditoría T1:** 52 operaciones en 40 paths; 11 routers, 12 controladores, 24 servicios, 12 modelos, 11 validadores, 8 middlewares; 39/52 `operationId`; idempotencia real en 4 operaciones (entries, adjustments, confirmación de venta, recepciones); transacciones `withTransaction` donde corresponden y explícitamente no aplicables a consultas. Matriz completa Ruta → controlador → servicio → modelo → autorización → transacción → idempotencia → evidencia → reserva en `docs/ANEXO_AUDITORIA_ENTREGA_D30.md`. Discrepancias funcionales reales: falta `GET /api/sales` (`reference/03-contratos-api.md:29`, spec base de ventas y design archivado de 06) y divergencia seller (`reference/01-requisitos.md:15` frente a D9/D16). Por eso T1 no se marca.
+- **Auditoría T5:** cookies/JWT/CSRF/CORS/Helmet/404/global/logging/seed/fail-fast verificados por código y evidencia histórica; HTTPS real, dominios registrables distintos, multi-instancia y fuga vía query/stack quedan **no probados**. Riesgo real confirmado: `TRUST_PROXY=true` permite evadir el rate limit mediante `X-Forwarded-For`. Requiere corrección de código/config con autorización separada; T5 no se marca.
+- **Auditoría T9:** sin endpoints nuevos injustificados ni roles nuevos; auxiliares justificados `GET /api/health` (ADR-014), `/api/docs` y `/api/docs.json` (ADR-015) y rutas `__test__` solo con `includeTestRoutes=true`. Persisten las dos discrepancias funcionales anteriores; T9 no se marca.
+- **Auditoría T11:** `/api/docs` y `/api/docs.json` no figuran como paths OpenAPI, sin obligación contractual explícita; decisión propuesta para T2. `src/docs/openapi.js:29` declara seguridad OR mientras el runtime exige AND. OpenAPI no se modifica en D30; T11 no se marca.
+- **Pruebas pasadas/fallidas/no ejecutadas:** dos pruebas focales de rate limit/proxy ejecutadas con éxito (sin aserciones de suite); no se ejecutó `npm test`, la regresión general, la instalación limpia ni los diez flags opt-in. Última regresión registrada: D9, 1066/1066, `EXIT 0`.
+- **Desviaciones/ADR:** se respeta la prioridad de `reference/01` y `reference/04`; las decisiones D9/D16 sobre propiedad de ventas se registran como discrepancia abierta, no se reinterpretan. No se modifica `reference/07`. El error de validación de express-rate-limit se documenta como riesgo de despliegue, no como 500 (hipótesis corregida con prueba focal).
+- **Marcado real:** T3 marcada en `openspec/changes/10-entrega/tasks.md`; T1, T5, T9 y T11 permanecen pendientes con motivo documentado. Resultado **1/15**. No se marcaron las otras diez tareas.
+- **Pendientes para siguiente módulo:** resolver `GET /api/sales` y la precedencia seller; decidir el alcance de paths de documentación en Swagger; corregir AND de seguridad en OpenAPI; corregir `TRUST_PROXY` a saltos/CIDR confiables; ejecutar instalación limpia, suite y regresión cuando se autorice. La prueba física de impresora sigue pendiente y no se cierra en D30.
+
+## Evidencia de verificación (D31 — 2026-11-27)
+
+- **Fecha y alcance:** 2026-11-27. Segundo incremento controlado de `10-entrega`. Solo H1 y H2 con código/pruebas; H3 y H4 con auditoría documental, sin implementación ni cambios normativos. Sin Git de escritura, sin archivado, sin dependencias nuevas y sin regresión general.
+- **Estado inicial:** `main`, HEAD `245bc7329bbd69e64ae64eb7e146f61df43e751d`; 216 entradas de `git status --porcelain=v1` (27 M / 20 D / 169 ?? / 0 staging); `10-entrega` 1/15, `07-tickets` 31/32; 8 changes archivados y 8 specs base. Respecto al respaldo D30, solo diferían los cuatro archivos documentales autorizados en D30.
+- **Respaldo previo a cualquier edición:** `C:/Users/MaxPower117/Desktop/Backend/TP-FINAL-POS-D30-PRE-D31-BACKUP-20261127`; 335 archivos; `MANIFEST.sha256` SHA-256 `1ea7ce7ba4d7d78f3e264348a2dda28e3b622a717ced6b211c1765c8ddc636e5`. Verificación hash por hash: 335 revisados, 0 ausentes, 0 diferencias, 0 extraños, 0 `.env` real; 47 respaldos preservados.
+- **H1 — causa y corrección:** `loadEnv` convertía `TRUST_PROXY` en booleano y `createApp` pasaba ese valor a `app.set('trust proxy', ...)`. Con `true`, Express aceptaba cualquier `X-Forwarded-For` y el cliente elegía su identidad para ambos limitadores. D31 reemplaza el parser por una política que solo acepta `false` o una lista explícita de IP/CIDR; rechaza `true`, saltos numéricos, rangos named como `loopback`, prefijos fuera de rango y entradas vacías. `createApp` valida de nuevo el valor y nunca permite `true`. No se desactivaron las validaciones de `express-rate-limit`.
+- **H1 — pruebas focales:** `node --test --test-concurrency=1 tests/unit/env.test.js tests/unit/openapiContracts.test.js tests/integration/trustProxySecurity.test.js` → 70/70, `EXIT 0`. Sin proxy, XFF distintos dieron 200/200/429 (misma identidad); con proxy confiable simulado (`127.0.0.1/32`), XFF A → 200, A repetido → 429 y B → 200. El limitador de login aislado, sin credenciales reales ni MongoDB, siguió la misma regla. Las advertencias de `express-rate-limit` ante XFF con `trust proxy=false` no se suprimieron.
+- **H2 — causa y corrección:** `sessionAndCsrfSecurity` era `[{sessionCookie: []}, {csrfToken: []}]` (OR) en 20 operaciones; 8 más ya tenían AND literal. Ahora las 28 mutaciones protegidas usan un único objeto `{sessionCookie: [], csrfToken: []}`. GET, health y login siguen sin CSRF. Se agregaron cinco pruebas D31 que verifican esquemas, AND, ausencia de CSRF, conservación de 52 operaciones/40 paths/$ref y coherencia de permisos y cuerpos. No se agregaron `/api/docs` ni `/api/docs.json`: alcance pendiente de T2.
+- **H3 — diagnóstico, no implementación:** `reference/03-contratos-api.md:29` exige `POST/GET /api/sales`; `openspec/specs/ventas-cancelaciones/spec.md:274` exige documentarlo; `openspec/changes/archive/2026-11-26-06-ventas/design.md:43` define envelope, `page`, `limit<=100` y orden `createdAt DESC, _id DESC`; `tasks.md` I6.1 lo marcó como documentado. El router real no lo monta y pruebas de I3/I4 afirman su ausencia como decisión de incremento, sin que exista ADR o decisión posterior que sustituya el contrato. No se implementa en D31.
+- **H4 — diagnóstico, no implementación:** `reference/01-requisitos.md:15` dice «Vendedor puede consultar todas las ventas, pero no reportes». `reference/01-requisitos.md:23` y D9 (`reference/07-registro-de-decisiones.md:141`) restringen solo la cancelación; D16 (`:184`) y el design de 07 restringen ticket/detalle a ventas propias. La spec base R12 (`openspec/specs/ventas-cancelaciones/spec.md:217-223`) también habla de cancelación, no de listado general. No hay decisión formal que resuelva la precedencia para consulta. No se amplió el acceso del seller.
+- **Marcado real:** T5 y T11 marcadas con base en H1/H2, pruebas focales y coherencia de Swagger/README/`.env.example`. T3 permanece marcada desde D30. T1 y T9 siguen pendientes por H3/H4. Resultado **3/15**. No se marcaron T2, T4, T6, T7, T8, T10, T12, T13, T14 ni T15.
+- **Archivos modificados:** `src/config/env.js`, `src/app.js`, `src/docs/openapi.js`, `tests/unit/env.test.js`, `tests/unit/openapiContracts.test.js`, `tests/integration/trustProxySecurity.test.js` (nuevo), `.env.example`, `README.md`, `GUIA_WINDOWS.md`, esta ficha, `openspec/changes/10-entrega/tasks.md` y `docs/ANEXO_AUDITORIA_ENTREGA_D31.md` (nuevo).
+- **Límites:** no se ejecutó `npm test` completo ni la regresión de 1.066 pruebas; no hubo instalación limpia, Atlas, HTTPS real ni topología de producción verificada. No se cerró la prueba física de impresora; `07-tickets` sigue 31/32. El informe detallado está en `docs/ANEXO_AUDITORIA_ENTREGA_D31.md`.
+
+## Evidencia de verificación (D32 — 2026-11-27)
+
+- **Fecha y alcance:** 2026-11-27. Tercer incremento controlado de `10-entrega`: cierre de `GET /api/sales` y formalización de permisos de Ventas. Sin ADR nuevo, sin archivado, sin D33–D35, sin dependencias nuevas y sin operaciones Git de escritura.
+- **Estado inicial:** HEAD `245bc7329bbd69e64ae64eb7e146f61df43e751d`; `git status --porcelain=v1` = 220 entradas (30 M / 20 D / 170 `??` / 0 staging); `10-entrega` 3/15; `07-tickets` 31/32; 8 changes archivados y 8 specs base.
+- **Respaldo previo a cualquier edición:** `C:/Users/MaxPower117/Desktop/Backend/TP-FINAL-POS-D31-PRE-D32-BACKUP-20261127`, 337 archivos, `MANIFEST.sha256` SHA-256 `ce43735a91dea4fdc41c7e956b0c1bb5d780af93dad7e450feeab867a6d8eddb`. Verificado dos veces: 337/337 hashes coincidentes, 0 ausentes, 0 extras, 0 `.env` real, 0 logs y 0 `node_modules`; 47 respaldos anteriores preservados.
+- **Decisión D32:** se distingue el derecho a consultar el listado comercial del derecho a operar o ver el detalle de una venta. Admin y seller consultan todas las ventas en `GET /api/sales`; el seller sigue sin detalle, ticket ni cancelación de ventas ajenas por D9/D16, y no gana acceso a los reportes de `09`. Registrada en `reference/07-registro-de-decisiones.md` sin modificar decisiones históricas.
+- **Implementación:** validador estricto de `page`/`limit` con rechazo de filtros nuevos; `saleListingService` de solo lectura con proyección allowlist, orden `createdAt DESC, _id DESC`, envelope y `skip` seguro; handler `list`; ruta `GET /` antes de `/:id`, autenticada, para admin/seller y sin CSRF; inyección en el contenedor y en `createApp`.
+- **Proyección:** sin `_id`, `__v`, `confirmation`, revisiones, tokens ni claves de idempotencia. `cancellation` se publica con auditoría mínima; `requestId` conserva su carácter de correlación. No se escriben ventas, movimientos, contadores, registros de idempotencia ni configuración.
+- **OpenAPI:** 53 operaciones en 40 paths; `/api/sales` pasa a tener `post` y `get`; nuevo esquema `SaleList`; `get` con solo `sessionCookie`, parámetros `page`/`limit`, errores ADR-008 y descripción de la frontera de permisos. El AND cookie+CSRF de D31 permanece en las 28 mutaciones protegidas. `/api/docs` y `/api/docs.json` siguen fuera del documento por alcance de T2.
+- **Pruebas pasadas:** comando focal con nueve archivos → 79 pruebas, **77 pasadas, 0 fallidas, 2 omitidas**, EXIT 0; las omitidas son integraciones HTTP sin `MONGODB_URI`, sin Atlas ni base productiva. Comando de preservación D31 → **72/72**, EXIT 0. Cobertura nueva D32-01…D32-10; se ajustaron dos aserciones 404 históricas y se añadió un doble `list` al router de Tickets sin reducir cobertura.
+- **Validaciones:** `openspec validate 10-entrega --strict`, `openspec validate 07-tickets --strict`, `openspec validate --specs` (8/8), `openspec validate --archived` (8/8), `openspec instructions apply --change 10-entrega --json` y `openspec doctor --json` → EXIT 0; `git diff --check` sin errores (solo avisos LF→CRLF preexistentes); `git status --porcelain=v1` sin staging.
+- **Marcado real:** T1, T2 y T9 marcados con evidencia directa; T3, T5 y T11 conservados; T10 **sin marcar** por falta de instalación limpia. T4, T6, T7, T8 y T12–T15 permanecen sin marcar. Resultado **6/15**. `07-tickets` sigue 31/32.
+- **Archivos modificados o nuevos:** `README.md`, `modules/10-entrega.md`, `openspec/changes/10-entrega/tasks.md`, `reference/07-registro-de-decisiones.md`, `src/app.js`, `src/controllers/sale.controller.js`, `src/docs/openapi.js`, `src/routes/sale.routes.js`, `src/services/index.js`, `tests/integration/businessSettingsRoutes.test.js`, `tests/integration/salePreviewRoutes.test.js`, `tests/unit/openapiContracts.test.js`, `tests/unit/ticketRoutes.test.js`, más los nuevos `docs/ANEXO_AUDITORIA_ENTREGA_D32.md`, `src/services/saleListingService.js`, `src/validators/saleListing.validator.js`, `tests/unit/saleListingValidator.test.js`, `tests/unit/saleListingService.test.js` y `tests/unit/saleListingRoutes.test.js`.
+- **Límites:** no se ejecutó instalación limpia, regresión global de 1.066 pruebas, suites Atlas opt-in, HTTPS real, topología multi-instancia ni prueba física de impresora. No se usó base productiva ni se expusieron secretos. El informe completo está en `docs/ANEXO_AUDITORIA_ENTREGA_D32.md`.
+
+## Evidencia de verificación (D33 — 2026-11-27)
+
+- **Fecha y alcance:** 2026-11-27. Cuarto incremento controlado de `10-entrega`: instalación limpia, una sola regresión general y evidencia real de pruebas. Sin funcionalidades nuevas, refactorizaciones, cambios en `src/`, `tests/`, OpenAPI, dependencias ni contratos. Sin Git de escritura ni archivado.
+- **Estado inicial:** `main`, HEAD `245bc7329bbd69e64ae64eb7e146f61df43e751d`; `git status --porcelain=v1` = 225 entradas (30 M / 20 D / 175 `??` / 0 staging); `10-entrega` 6/15; `07-tickets` 31/32; 8 changes archivados y 8 specs base. Diez flags opt-in apagados; sin `MONGODB_URI` ni `JWT_SECRET` en el entorno; Node `v24.14.0` y npm `11.6.0`.
+- **Respaldo previo a cualquier edición:** `C:/Users/MaxPower117/Desktop/Backend/TP-FINAL-POS-D32-PRE-D33-BACKUP-20261127`, 343 archivos, `MANIFEST.sha256` SHA-256 `d418ae9b268906676f3344ec96eee04e51da9b67307d9f129894881a41177276`. Verificado: 343/343 hashes, 0 ausentes, 0 extras, sin `.env` real, logs ni `node_modules`; 49 respaldos conservados.
+- **Instalación limpia:** copia aislada `C:/Users/MaxPower117/AppData/Local/Temp/opencode/d33-isolated` construida desde el respaldo; `npm ci` → **EXIT 0**, 146 paquetes, 0 vulnerabilidades; `npm ls --depth=0` → **EXIT 0**. Se copió `.env.example` a `.env` solo en esa copia. No se instaló nada en el repositorio original.
+- **Configuración y arranque:** `TRUST_PROXY=true` y `JWT_SECRET=corto` fueron rechazados con EXIT 1 y mensajes `[config]`, sin filtrar secretos. El arranque real con `.env.example` terminó EXIT 1 por `ENOTFOUND` del host Atlas de ejemplo: no hay base aislada, `mongod`, `mongosh` ni Docker. En servidor efímero con `createApp`, `GET /api/health` → 200 con `dbState: disconnected` y `GET /api/docs.json` → 200 con 53 operaciones en 40 paths y `sales.get` con solo `sessionCookie`.
+- **Regresión general única:** `npm test` en la copia aislada, sin `.env`, sin `MONGODB_URI` y con los diez flags apagados, iniciada el `2026-11-27T22:36:44Z` → **814 pruebas, 787 aprobadas, 1 fallida, 0 canceladas, 26 omitidas, 10 suites, 51869.7282 ms, EXIT 1**. Log fuera del repositorio: `d33-npmtest.log`.
+- **Fallo real:** `tests/integration/productOpenApi.test.js:100` sigue esperando seguridad OR (`MUTATION_SECURITY` en `:13`) mientras D31 consolidó el AND cookie+CSRF; D31-01…D31-05 pasaron en la misma corrida. No se corrigió porque modificar `tests/` queda fuera de D33; se solicita autorización separada. No se repitió la regresión.
+- **Omisiones:** integraciones sin `MONGODB_URI` y suites opt-in apagadas. No se ejecutaron Atlas, concurrencia natural ni las dos integraciones omitidas en D32. El total histórico de 1066 no se reproduce ni se asume.
+- **Escenarios de la spec:** el escenario 1 (instalación desde cero con arranque válido) queda **parcial**: instalación y validación demostradas, arranque con base aislada no demostrado. El escenario 2 (Swagger coherente con requests, respuestas, errores y roles) queda **satisfecho** con D31/D32 más la comprobación HTTP y las pruebas D31/D32 aprobadas en esta corrida. Por eso T7 y T10 permanecen sin marcar.
+- **Marcado real:** T4, T8 y T12 marcados con evidencia de la regresión documentada. T7 y T10 siguen pendientes. T1, T2, T3, T5, T9 y T11 conservados; T6, T13, T14 y T15 intactos. Resultado **9/15**; `07-tickets` sigue 31/32.
+- **Archivos modificados en D33:** `openspec/changes/10-entrega/tasks.md` (solo T4, T8 y T12), esta ficha y el nuevo `docs/ANEXO_PRUEBAS_ENTREGA_D33.md`. El informe completo está en ese anexo.
+
+## Evidencia de verificación (D34 — 2026-11-27)
+
+- **Fecha y alcance:** 2026-11-27. Quinto incremento controlado de `10-entrega`: corregir la única expectativa desactualizada, ejecutar una suite focal y una sola regresión general, y comprobar si existe MongoDB segura para arranque real. Sin funcionalidades nuevas, refactorizaciones, cambios en producción, OpenAPI, contratos, dependencias ni integraciones con escritura. Sin Git de escritura ni archivado.
+- **Estado inicial verificado:** `main`, HEAD `245bc7329bbd69e64ae64eb7e146f61df43e751d`; `git status --porcelain=v1` = 225 entradas (30 M / 20 D / 175 `??` / 0 staging). Comparación contra el respaldo D33: solo 2 diferencias autorizadas (`modules/10-entrega.md`, `openspec/changes/10-entrega/tasks.md`) y 1 extra autorizado (`docs/ANEXO_PRUEBAS_ENTREGA_D33.md`); 0 cambios inexplicados. El `.env` real del repositorio existe pero no se leyó ni se usó.
+- **Respaldo previo a cualquier edición:** `C:/Users/MaxPower117/Desktop/Backend/TP-FINAL-POS-D33-PRE-D34-BACKUP-20261127`, 344 archivos, `MANIFEST.sha256` SHA-256 `b3a7f5649e35a68deff6b242d491a0ea8925982f34fa544ec63fe2bb2927d4bc`. Verificado: 344/344 hashes, 0 ausentes, 0 extras, con `src/`, `tests/`, OpenSpec, documentación y `.env.example`; sin `.env` real, logs ni `node_modules`. Se conservaron los 49 respaldos anteriores (50 en total).
+- **Corrección exacta:** en `tests/integration/productOpenApi.test.js:13` se reemplazó `const MUTATION_SECURITY = [{ sessionCookie: [] }, { csrfToken: [] }];` por `const MUTATION_SECURITY = [{ sessionCookie: [], csrfToken: [] }];`. El diff contra el respaldo D34 es de **una sola línea**; el resto de la prueba y las demás aserciones quedaron intactas. No se modificaron permisos reales, OpenAPI ni código de producción.
+- **Suite focal:** en copia aislada `C:/Users/MaxPower117/AppData/Local/Temp/opencode/d34-isolated` (sin `.git`, `node_modules` ni `.env` real; `npm ci` EXIT 0, 146 paquetes, 0 vulnerabilidades), el comando `node --test --test-concurrency=1 tests/integration/productOpenApi.test.js` dio **11 pruebas, 11 aprobadas, 0 fallidas, 0 omitidas, 865.6058 ms, EXIT 0**. Log: `d34-focused-productOpenApi.log`.
+- **Regresión general única:** `npm test` en la misma copia aislada, iniciada el `2026-11-27T22:45:11Z`, sin `.env`, sin `MONGODB_URI`/`JWT_SECRET` y con los diez flags opt-in apagados → **814 pruebas, 788 aprobadas, 0 fallidas, 0 canceladas, 26 omitidas, 10 suites, 53884.606 ms, EXIT 0**. Log: `d34-npmtest.log`. Las omisiones corresponden a integraciones sin `MONGODB_URI` y suites opt-in desactivadas; no se declaran aprobadas. No se repitió la regresión.
+- **MongoDB y arranque:** no hay `mongod`, `mongosh` ni Docker; el puerto local `27017` está cerrado; no hay `MONGODB_URI` en el entorno y el host de `.env.example` ya falló por DNS en D33. No se demostró base exclusiva de pruebas con replica set, por eso no se ejecutaron pruebas que escriban datos, seeds ni arranque real de `src/server.js`. La comprobación `createApp` sin DB de D33 no se presenta como arranque completo.
+- **Tareas:** T7 y T10 permanecen pendientes porque no se demostró inicio válido con MongoDB; `openspec/changes/10-entrega/tasks.md` no se modificó en D34. Se conservan las nueve tareas completadas; T6, T13, T14 y T15 siguen intactos. Resultado **9/15**; `07-tickets` sigue 31/32.
+- **Archivos modificados en D34:** `tests/integration/productOpenApi.test.js` (una línea), esta ficha y el nuevo `docs/ANEXO_VALIDACION_ENTREGA_D34.md`. El informe completo está en ese anexo.
+
+## Consolidación final y cierre documental (D35 — 2026-11-27)
+
+- **Fecha y alcance:** 2026-11-27. Sexto incremento controlado de `10-entrega`, exclusivamente documental y de verificación: T6, T13, T14 y T15, más la comprobación condicionada de T7/T10. No se agregaron funcionalidades, no se modificó lógica de negocio, producción, dependencias, contratos normativos ni pruebas existentes. No se repitieron regresiones ni auditorías concluidas. Sin Git de escritura y, al final, sin archivado por falta de T7/T10.
+- **Estado inicial verificado:** `main`, HEAD `245bc7329bbd69e64ae64eb7e146f61df43e751d`; 225 entradas de `git status --porcelain=v1` (30 M / 20 D / 175 `??` / 0 staging); comparación contra el respaldo D34: 2 diferencias autorizadas (`modules/10-entrega.md`, `tests/integration/productOpenApi.test.js`) y 1 extra autorizado (`docs/ANEXO_VALIDACION_ENTREGA_D34.md`), 0 cambios inexplicables.
+- **Respaldo previo:** `C:/Users/MaxPower117/Desktop/Backend/TP-FINAL-POS-D34-PRE-D35-BACKUP-20261127`, 345 archivos, `MANIFEST.sha256` SHA-256 `6bd74987bad783c6b11c1a5e8e3b4824df50810397da58dffdc9950faf0d5049`. Verificado: 345/345 hashes, 0 ausentes, 0 extras, con `src/`, `tests/`, OpenSpec, documentación y `.env.example`; sin `.env` real, logs ni `node_modules`. Se conservaron los 50 respaldos anteriores (51 en total).
+
+### T6 — guía de defensa oral
+
+- **Archivo nuevo:** `docs/GUIA_DEFENSA_ORAL.md`.
+- **Contenido:** objetivo; arquitectura Node/Express/MongoDB/Mongoose; organización por `routes/`, `controllers/`, `services/`, `models/`; autenticación, roles, cookies y CSRF; catálogos, inventario, ventas, pedidos y reportes; transacciones e idempotencia; OpenAPI y pruebas; decision técnicas; limitaciones reales; guion breve de presentación.
+- **Revisión contra el proyecto real:** se contrastó con el árbol de `src/` (12 routes, 12 controllers, 40 servicios, 12 modelos y validadores/middlewares/utils/config), `package.json`, ADR-001–ADR-036, decisiones D1–D32 y las evidencias D30–D34. La guía no introduce datos nuevos ni cambia contratos. T6 se marca con esta evidencia.
+
+### T13 — consolidación de evidencia D30–D34
+
+| Incremento | Archivos efectivamente modificados o nuevos | Comandos y resultados reales |
+|---|---|---|
+| D30 | `README.md`, `GUIA_WINDOWS.md`, esta ficha, `openspec/changes/10-entrega/tasks.md` (T3), `docs/ANEXO_AUDITORIA_ENTREGA_D30.md` (nuevo). | Dos pruebas focales con `createApp` en servidor efímero sin MongoDB para `TRUST_PROXY` y rate limit; verificación de 334 hashes. Regresión no ejecutada; último antecedente D9 1066/1066. |
+| D31 | `src/config/env.js`, `src/app.js`, `src/docs/openapi.js`, `tests/unit/env.test.js`, `tests/unit/openapiContracts.test.js`, `tests/integration/trustProxySecurity.test.js` (nuevo), `.env.example`, `README.md`, `GUIA_WINDOWS.md`, esta ficha, `tasks.md` y `docs/ANEXO_AUDITORIA_ENTREGA_D31.md` (nuevo). | `node --test --test-concurrency=1 tests/unit/env.test.js tests/unit/openapiContracts.test.js tests/integration/trustProxySecurity.test.js` → **70/70, EXIT 0**. AND cookie+CSRF en 28 mutaciones; `TRUST_PROXY` rechaza `true`. |
+| D32 | `README.md`, esta ficha, `tasks.md`, `reference/07-registro-de-decisiones.md`, `src/app.js`, `src/controllers/sale.controller.js`, `src/docs/openapi.js`, `src/routes/sale.routes.js`, `src/services/index.js`, `tests/integration/businessSettingsRoutes.test.js`, `tests/integration/salePreviewRoutes.test.js`, `tests/unit/openapiContracts.test.js`, `tests/unit/ticketRoutes.test.js`, más los nuevos `docs/ANEXO_AUDITORIA_ENTREGA_D32.md`, `src/services/saleListingService.js`, `src/validators/saleListing.validator.js`, `tests/unit/saleListingValidator.test.js`, `tests/unit/saleListingService.test.js` y `tests/unit/saleListingRoutes.test.js`. | Focal de nueve archivos → **79 pruebas / 77 aprobadas / 0 fallidas / 2 omitidas, EXIT 0**; preservación D31 → **72/72, EXIT 0**. `GET /api/sales` y `SaleList`; 53 operaciones en 40 paths. |
+| D33 | `openspec/changes/10-entrega/tasks.md` (T4, T8, T12), esta ficha y `docs/ANEXO_PRUEBAS_ENTREGA_D33.md` (nuevo). | `npm ci` → EXIT 0, 146 paquetes, 0 vulnerabilidades; `npm ls --depth=0` → EXIT 0; arranque con `.env.example` → EXIT 1 por DNS; `createApp` → health 200 y docs 200; `npm test` → **814 / 787 / 1 / 26, EXIT 1**. |
+| D34 | `tests/integration/productOpenApi.test.js` (una línea), esta ficha y `docs/ANEXO_VALIDACION_ENTREGA_D34.md` (nuevo). | Suite aislada → **11/11, EXIT 0**; `npm test` → **814 / 788 / 0 / 26, EXIT 0**, 53884.606 ms. Sin cambios en producción. |
+
+- **Pruebas aprobadas, fallidas y omitidas:** el único fallo real fue la expectativa OR de `productOpenApi.test.js:13` en D33, corregida en D34; quedó 0 fallidas. Las 26 omitidas de D34 se deben a integraciones sin `MONGODB_URI` y suites opt-in apagadas: no se declaran aprobadas. Los 1066 de D9 y las carreras Atlas históricas se conservan como antecedentes fechados, no como ejecuciones D35.
+- **Instalación limpia:** `npm ci` EXIT 0 en copia aislada, 146 paquetes, 0 vulnerabilidades; `npm ls --depth=0` EXIT 0. No se instaló nada en el repositorio original ni se cargó el `.env` real.
+- **Verificaciones de Swagger:** D30 registró 52 operaciones en 40 paths; D31 conservó la estructura y corrigió el AND en 28 mutaciones; D32 publicó 53/40 con `GET /api/sales` y `SaleList`; D33 comprobó `/api/docs.json` en vivo con 53/40 y `sales.get` con solo `sessionCookie`; D34 volvió a aprobar la suite de contrato de productos 11/11 y las D31/D32 en la regresión.
+- **Reservas de MongoDB e impresora:** no hay base aislada verificable, por eso las 26 omisiones y la falta de arranque real; la prueba física con Global TP-POS58-USB sigue pendiente y `07-tickets` continúa 31/32.
+- **Cambios y decisiones D31/D32:** D31 fijó `TRUST_PROXY` como `false` o lista explícita y unificó AND cookie+CSRF; D32 distinguió el derecho de listar ventas (admin y seller) del derecho a detalle, ticket y cancelación (admin sobre cualquier venta, seller solo propias), sin habilitar reportes al seller.
+- **Pendientes reales:** T7 y T10 por arranque con MongoDB aislada; archivado de `10-entrega`; impresión física de Tickets; suites opt-in y HTTPS/multi-instancia no demostrados en la ronda final; ADR-002 y `R10.3` siguen con reservas históricas.
+- **Marcado:** T13 se marca por esta consolidación. No se repitieron pruebas y no se presentó evidencia histórica como ejecución nueva.
+
+### T14 — desviaciones justificadas
+
+- Registradas en `reference/07-registro-de-decisiones.md` bajo «Cierre documental de `10-entrega` (D35)», sin crear ADR, sin reescribir decisiones anteriores y sin tocar contratos normativos. Se separan: requisitos cumplidos, pruebas realizadas, pruebas omitidas, limitaciones de infraestructura, impresión física pendiente y comportamientos no demostrados. T14 se marca con esa nota.
+
+### T7/T10 — MongoDB y arranque real
+
+- Comprobación D35: sin `mongod`, `mongosh` ni Docker; `127.0.0.1:27017` cerrado; sin `MONGODB_URI` ni flags en el entorno; el `.env` real del repositorio existe pero no se leyó ni se usó.
+- No existe conexión de pruebas proporcionada por el operador con base exclusiva, nombre/destino verificados, permisos, aislamiento y replica set. Por seguridad no se ejecutaron pruebas que escriban datos ni arranque contra base desconocida.
+- Precondiciones precisas que faltan: URI de Atlas de prueba dedicada, base `minimarket_test_*` verificada sin datos de usuarios/comercio, usuario con permisos restringidos, replica set con primario, identificación de scripts de limpieza y copia aislada con configuración válida. Con eso se deberá iniciar `src/server.js`, consultar `/api/health` y `/api/docs.json` y registrar cierre limpio.
+- En consecuencia, el escenario 1 del delta sigue **parcial**; el escenario 2 está **satisfecho** con D31/D32/D33/D34. **T7 y T10 permanecen pendientes** y no se archiva el change.
+
+### T15 — revisión final
+
+- **Diff de Entrega:** en D35 solo se agregó la guía, se amplió esta ficha, se añadió la nota de desviaciones y se marcaron T6/T13/T14/T15; no se tocaron producción, pruebas ni dependencias.
+- **Archivos sin seguimiento:** 175 entradas `??` del estado Git se conservan íntegramente. Incluyen anexos, artefactos de cambios archivados, specs base y código/pruebas de entregas anteriores; no se borró ni restauró ninguno.
+- **Dependencias y lockfile:** `package.json` y `package-lock.json` quedan byte-idénticos al respaldo D35; la instalación aislada de D34 reportó `npm ls --depth=0` EXIT 0 con 146 paquetes y 0 vulnerabilidades.
+- **Specs y changes:** `openspec validate --specs` y `openspec validate --archived` → 8/8 cada uno; los ocho changes archivados y las ocho specs base siguen intactos. No se ejecutó `openspec archive`.
+- **Tareas y evidencia:** 13/15 con T7/T10 pendientes; `07-tickets` 31/32. No se afirma que el proyecto esté listo para archivar.
+- **Archivos sensibles y `.gitignore`:** `.env` está ignorado por `.gitignore:2`; `.env.example` conserva solo placeholders; los respaldos excluyen secretos, logs y `node_modules`. No se imprimieron credenciales.
+- **Consistencia documental:** guía, ficha, nota de desviaciones y `tasks.md` describen el mismo estado real: Entrega 13/15, sin arranque con base, sin archivado y con Tickets pendiente. T15 se marca con estos hallazgos.
+
+### Archivos modificados en D35
+
+- `docs/GUIA_DEFENSA_ORAL.md` (nuevo).
+- `modules/10-entrega.md` (esta consolidación).
+- `reference/07-registro-de-decisiones.md` (nota de desviaciones).
+- `openspec/changes/10-entrega/tasks.md` (solo T6, T13, T14 y T15).
+
+**Validaciones finales (2026-11-27, árbol definitivo):** `openspec validate 10-entrega --strict` → `Change '10-entrega' is valid`, EXIT 0; `openspec validate 07-tickets --strict` → `Change '07-tickets' is valid`, EXIT 0; `openspec validate --specs` → **8/8** specs base, EXIT 0; `openspec validate --archived` → **8/8** changes archivados, EXIT 0; `openspec instructions apply --change 10-entrega --json` → 15 tareas, **13 completadas**, 2 restantes (T7 y T10), estado `ready`; `openspec doctor --json` → `healthy: true`; `git diff --check` → sin errores de whitespace (solo avisos LF→CRLF preexistentes); `git status --porcelain=v1` → 225 entradas (30 M / 20 D / 175 `??`, **0 staging**). Sin commits, staging ni Git de escritura; HEAD permanece `245bc7329bbd69e64ae64eb7e146f61df43e751d`. No se ejecutó `openspec archive`.
+
+**Comparación SHA-256 contra el respaldo D35:** 345 archivos en el manifiesto; **3 diferencias autorizadas** (`modules/10-entrega.md`, `openspec/changes/10-entrega/tasks.md`, `reference/07-registro-de-decisiones.md`) y **1 extra autorizado** (`docs/GUIA_DEFENSA_ORAL.md`); **0 ausentes**, **0 extras en el respaldo**. `package.json`, `package-lock.json`, `src/`, `tests/`, OpenAPI, specs base y cambios archivados quedaron byte-idénticos al respaldo. Los 51 respaldos se conservan. No se expusieron secretos.
+
+## Cierre con base aislada (D36 — 2026-11-28)
+
+- **Fecha y alcance:** 2026-11-28. Séptimo incremento controlado de `10-entrega`, exclusivamente para completar T7 y T10 con evidencia real contra `minimarket_entrega_test`. No se agregaron funcionalidades, modelos, servicios, contratos ni dependencias; no se repitió la regresión global. Sin Git de escritura. Se archiva solo `10-entrega`; `07-tickets` permanece 31/32.
+- **Estado inicial:** HEAD `245bc7329bbd69e64ae64eb7e146f61df43e751d`; `git status --porcelain=v1` = 227 entradas (30 M / 20 D / 177 `??` / 0 staging); `10-entrega` 13/15; `07-tickets` 31/32.
+- **Respaldo previo:** `C:/Users/MaxPower117/Desktop/Backend/TP-FINAL-POS-D35-PRE-D36-BACKUP-20261128`; 349 archivos copiados; `MANIFEST.sha256` SHA-256 `dfeb21474a2b328d1fa6e999dd006256de47cc4d041224cf01d85dc36e3b39c3`. Incluye `src/`, `tests/`, OpenSpec y documentación; excluye `.env` real, logs y `node_modules`. Creado antes de cualquier edición o archivado.
+
+### Preparación de la base
+
+- El operador retiró manualmente la colección vacía `bootstrap`. Comprobación solo lectura previa: `bootstrapPresent:false`, 12 colecciones, 0 documentos, roles `[{role:"readWrite", db:"minimarket_entrega_test"}]`.
+- `npm run db:prepare-entrega` → **EXIT 0**. Salida: `event: entrega_db_prepared`, `database: minimarket_entrega_test`, `checkedAt: 2026-11-28T16:10:24.574Z`, `ping: ok`, `rolesVerified: 1`, 12 colecciones (`adminintegrities`, `businesssettings`, `categories`, `counters`, `idempotencyrecords`, `products`, `purchaseorders`, `sales`, `sessions`, `stockmovements`, `suppliers`, `users`) y sus índices declarados. No se insertaron documentos, no se ejecutaron seeds ni operaciones destructivas. La URI se normalizó localmente con codificación de credenciales y se validó con el parser oficial de MongoDB: un solo host del cluster, `authSource=admin` y base exacta; nunca se imprimió.
+- No se crearon usuarios ni conexiones nuevas: se reutilizó la conexión restringida ya validada por el operador.
+
+### Arranque real y HTTP
+
+- Copia aislada `C:/Users/MaxPower117/AppData/Local/Temp/opencode/entrega-isolated`: 349 archivos, **sin `.git`, `.env` real ni `node_modules` heredados**. `npm ci --no-audit --no-fund` → **EXIT 0**, 146 paquetes, 0 vulnerabilidades; `npm ls --depth=0` → **EXIT 0**.
+- `src/server.js` ejecuta `dotenv.config({ quiet: true })` antes de `loadEnv(process.env)`; como la copia no tiene `.env`, no hay archivo que reemplace `MONGODB_URI`. Se verificó `hasRealEnvFile:false`. Los diez flags opt-in de integración se eliminaron del entorno del proceso (`optInFlagsOff:true`). `JWT_SECRET` de prueba generado localmente con 32 bytes aleatorios; no se imprimió.
+- `npm start` en la copia aislada, iniciado el `2026-11-28T16:13:22.545Z`. Resultados por HTTP real:
+  - `GET /api/health` → **200**, `{status:"ok", dbState:"connected"}`.
+  - `GET /api/docs.json` → **200**, OpenAPI `3.0.3`, **40 paths y 53 operaciones**; `paths["/api/sales"]` contiene `get` y `post`.
+  - `GET /api/sales` → **401** sin credenciales (ruta presente, no 404).
+- Cierre ordenado: en Windows `process.kill` externo no entrega `SIGINT` a los manejadores de Node, por eso se usó un arnés temporal **fuera del repositorio** (`entrega-shutdown-hook.cjs`, cargado con `NODE_OPTIONS=--require`) que emite `SIGINT` dentro del proceso. El manejador real registró `server_started`, `mongodb_connected`, `shutdown_started` y `shutdown_completed`; el proceso terminó con **exit code 0**, sin `startup_failed`. El arnés no modifica el proyecto ni la lógica de cierre.
+- Los logs se guardaron fuera del repositorio; la comprobación `secretsInLogs:false` confirma que no aparecieron URI, credenciales ni `JWT_SECRET`. No se imprimieron secretos en la salida.
+- Verificación posterior solo lectura: la base sigue con **12 colecciones, 0 documentos** y los mismos índices que tras la preparación; rol `readWrite` únicamente sobre `minimarket_entrega_test`.
+
+### Escenarios y cierre
+
+- **Escenario 1 — documentacion-pruebas:** satisfecho. Instalación documentada desde cero (`npm ci` EXIT 0) y arranque válido con configuración segura y base aislada, con cierre limpio.
+- **Escenario 2 — documentacion-pruebas:** satisfecho. El documento vivo expone 53 operaciones/40 paths con requests, respuestas, errores y roles coherentes con D31/D32; `GET /api/sales` documentado y respondiendo por HTTP.
+- **Marcado real:** T7 y T10 marcados en `openspec/changes/10-entrega/tasks.md`. Resultado **15/15**; `07-tickets` sigue 31/32 por la impresora física.
+- **Validaciones previas al archivado (2026-11-28):** `openspec validate 10-entrega --strict` → `Change '10-entrega' is valid`, EXIT 0; `openspec validate 07-tickets --strict` → válido, EXIT 0; `openspec validate --specs` → 8/8, EXIT 0; `openspec validate --archived` → 8/8, EXIT 0; `openspec instructions apply --change 10-entrega --json` → 15 tareas, 15 completadas, estado `all_done`; `openspec status --change 10-entrega --json` → todos los artefactos `done`, `isComplete:true`; `openspec instructions archive --change 10-entrega --json` → EXIT 0; `openspec doctor --json` → `healthy:true`, EXIT 0; `git diff --check` → EXIT 0 (solo avisos LF→CRLF preexistentes); `git status --porcelain=v1` sin staging.
+- **Pendientes reales:** impresión física con Global TP-POS58-USB de `07-tickets`; suites Atlas opt-in y HTTPS/topología multi-instancia no ejecutadas en esta ronda. No se ejecutó la regresión global nuevamente: permanece la de D34 (814 pruebas, 788 aprobadas, 0 fallidas, 26 omitidas, EXIT 0).
+
+### Archivado de `10-entrega` (2026-11-28)
+
+- **Spec base sincronizada:** `openspec/specs/documentacion-pruebas/spec.md` creada desde el delta; se añadió `## Purpose` al delta para que la spec nueva no quede con placeholders. La spec resultante conserva el título `# documentacion-pruebas Specification`, `## Purpose`, `## Requirements`, un `### Requirement:` y dos `#### Scenario:`; no quedan encabezados `## ADDED/MODIFIED/REMOVED/RENAMED Requirements`.
+- **Ubicación:** `openspec/changes/10-entrega/` se movió a `openspec/changes/archive/2026-11-28-10-entrega/` (sin colisión previa). El change `07-tickets` permaneció en `openspec/changes/` y no se archivó.
+- **Validaciones posteriores:** `openspec validate --archived` → **9/9** changes archivados, EXIT 0; `openspec validate --specs --strict` → **9/9** specs base, EXIT 0; `openspec validate 07-tickets --strict` → válido, EXIT 0; `openspec list --json` → único change activo `07-tickets` 31/32; `openspec doctor --json` → `healthy:true`, EXIT 0; `git diff --check` → EXIT 0; HEAD sin cambios (`245bc7329bbd69e64ae64eb7e146f61df43e751d`), sin staging.
+- **Respaldo verificado:** 349/349 hashes del `MANIFEST.sha256` coincidentes, 0 ausentes ni alterados. Las únicas diferencias respecto del respaldo son las ediciones autorizadas de documentación/tareas/delta y los cinco archivos nuevos esperados (cuatro en el archive y la spec base). Sin secretos, logs ni `node_modules` en el respaldo.

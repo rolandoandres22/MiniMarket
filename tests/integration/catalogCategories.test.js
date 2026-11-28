@@ -16,6 +16,7 @@ import {
   resetCatalogData
 } from '../helpers/catalogTestDb.js';
 import { CategoryModel } from '../../src/models/category.model.js';
+import { PRODUCT_QUERY_UNAVAILABLE } from '../../src/services/activeProductQuery.js';
 
 const DB_NAME = 'minimarket_test_03_categories';
 const AVAILABLE = catalogDbAvailable(DB_NAME);
@@ -165,7 +166,13 @@ if (!AVAILABLE) {
 
     test('el doble false permite baja y reactivación sin borrar ni cambiar el id', async () => {
       const { auth } = await login('admin');
-      const app = buildAuthApp({ hasActiveProducts: async () => false });
+      let adapterCalls = 0;
+      const app = buildAuthApp({
+        hasActiveProducts: async () => {
+          adapterCalls += 1;
+          return false;
+        }
+      });
       const created = await request(app).post('/api/categories').set(auth).send({ name: 'Panadería' });
 
       const deactivated = await request(app)
@@ -175,6 +182,7 @@ if (!AVAILABLE) {
       assert.equal(deactivated.status, 200);
       assert.equal(deactivated.body.isActive, false);
       assert.equal(deactivated.body.id, created.body.id);
+      assert.equal(adapterCalls, 1);
 
       const reactivated = await request(app)
         .patch(`/api/categories/${created.body.id}/status`)
@@ -182,10 +190,11 @@ if (!AVAILABLE) {
         .send({ isActive: true });
       assert.equal(reactivated.status, 200);
       assert.equal(reactivated.body.isActive, true);
+      assert.equal(adapterCalls, 1);
       assert.equal(await CategoryModel.countDocuments(), 1);
     });
 
-    test('productos activos y ausencia de adaptador bloquean la desactivación sin escribir', async () => {
+    test('productos activos y adaptador unavailable bloquean la desactivación sin escribir', async () => {
       const { auth } = await login('seller');
       let caseIndex = 0;
 
@@ -196,7 +205,7 @@ if (!AVAILABLE) {
           'No se puede desactivar una categoría con productos activos'
         ],
         [
-          buildAuthApp(),
+          buildAuthApp({ hasActiveProducts: async () => PRODUCT_QUERY_UNAVAILABLE }),
           'Verificación de productos activos no disponible',
           'Verificación de productos activos no disponible'
         ]

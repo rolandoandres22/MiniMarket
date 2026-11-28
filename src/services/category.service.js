@@ -1,5 +1,6 @@
 import { HttpError, fieldError, notFound, validationError } from '../utils/httpError.js';
 import { escapeRegex } from '../utils/normalize.js';
+import { withTransaction } from '../utils/transaction.js';
 import { PRODUCT_QUERY_UNAVAILABLE, resolveActiveProductQuery } from './activeProductQuery.js';
 
 const OBJECT_ID_PATTERN = /^[0-9a-fA-F]{24}$/;
@@ -27,7 +28,7 @@ function translateDuplicate(error) {
   ]);
 }
 
-export function createCategoryService({ CategoryModel, hasActiveProducts } = {}) {
+export function createCategoryService({ CategoryModel, hasActiveProducts, connection } = {}) {
   const activeProductQuery = resolveActiveProductQuery(hasActiveProducts);
 
   async function create(data) {
@@ -65,44 +66,70 @@ export function createCategoryService({ CategoryModel, hasActiveProducts } = {})
     }
   }
 
-  /**
-   * Guarda fail-closed (ADR-027). La comprobación se hace antes de escribir.
-   * Cualquier resultado distinto de `false` bloquea la desactivación.
-   */
-  async function setStatus(id, isActive) {
-    await getById(id);
+  async function findForUpdate(id, session) {
+    const query = CategoryModel.findById(id);
+    const category = await (session && typeof query.session === 'function'
+      ? query.session(session)
+      : query);
 
-    if (isActive === false) {
-      let hasProducts;
-      try {
-        hasProducts = await activeProductQuery(id);
-      } catch {
-        hasProducts = PRODUCT_QUERY_UNAVAILABLE;
-      }
-
-      if (hasProducts === true) {
-        throw conflictWithDetails('La categoría tiene productos activos', [
-          fieldError('isActive', 'No se puede desactivar una categoría con productos activos')
-        ]);
-      }
-
-      if (hasProducts !== false) {
-        throw conflictWithDetails('Verificación de productos activos no disponible', [
-          fieldError('isActive', 'Verificación de productos activos no disponible')
-        ]);
-      }
-    }
-
-    const category = await CategoryModel.findByIdAndUpdate(
-      id,
-      { isActive },
-      { new: true, runValidators: true }
-    );
     if (!category) {
       throw notFound('Categoría no encontrada');
     }
 
     return category;
+  }
+
+  /**
+   * Guarda fail-closed (ADR-027) ejecutado dentro de la transacción compartida
+   * de ADR-032. Cualquier resultado distinto de `false` bloquea la baja.
+   */
+  async function setStatus(id, isActive) {
+    const categoryId = assertObjectId(id);
+
+    const operation = async (session) => {
+      await findForUpdate(categoryId, session);
+
+      if (isActive === false) {
+        let hasProducts;
+        try {
+          hasProducts = await (session
+            ? activeProductQuery(categoryId, { session })
+            : activeProductQuery(categoryId));
+        } catch {
+          hasProducts = PRODUCT_QUERY_UNAVAILABLE;
+        }
+
+        if (hasProducts === true) {
+          throw conflictWithDetails('La categoría tiene productos activos', [
+            fieldError('isActive', 'No se puede desactivar una categoría con productos activos')
+          ]);
+        }
+
+        if (hasProducts !== false) {
+          throw conflictWithDetails('Verificación de productos activos no disponible', [
+            fieldError('isActive', 'Verificación de productos activos no disponible')
+          ]);
+        }
+      }
+
+      const options = { new: true, runValidators: true };
+      if (session) {
+        options.session = session;
+      }
+
+      const category = await CategoryModel.findByIdAndUpdate(categoryId, { isActive }, options);
+      if (!category) {
+        throw notFound('Categoría no encontrada');
+      }
+
+      return category;
+    };
+
+    if (!connection || typeof connection.startSession !== 'function') {
+      return operation(null);
+    }
+
+    return withTransaction(connection, operation);
   }
 
   async function list({ page = 1, limit = 20, isActive, q } = {}) {

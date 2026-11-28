@@ -18,10 +18,23 @@ import { createAuthRouter } from './routes/auth.routes.js';
 import { createUserRouter } from './routes/user.routes.js';
 import { createCategoryRouter } from './routes/category.routes.js';
 import { createSupplierRouter } from './routes/supplier.routes.js';
+import { createProductRouter } from './routes/product.routes.js';
+import { createInventoryRouter } from './routes/inventory.routes.js';
+import { createBusinessSettingsRouter } from './routes/businessSettings.routes.js';
+import { createSaleRouter } from './routes/sale.routes.js';
+import { createPurchaseOrderRouter } from './routes/purchaseOrder.routes.js';
+import { createReportRouter } from './routes/report.routes.js';
 import { createAuthController } from './controllers/auth.controller.js';
 import { createUserController } from './controllers/user.controller.js';
 import { createCategoryController } from './controllers/category.controller.js';
 import { createSupplierController } from './controllers/supplier.controller.js';
+import { createProductController } from './controllers/product.controller.js';
+import { createInventoryController } from './controllers/inventory.controller.js';
+import { createBusinessSettingsController } from './controllers/businessSettings.controller.js';
+import { createSaleController } from './controllers/sale.controller.js';
+import { createTicketController } from './controllers/ticket.controller.js';
+import { createPurchaseOrderController } from './controllers/purchaseOrder.controller.js';
+import { createReportController } from './controllers/report.controller.js';
 import { createServices } from './services/index.js';
 import { swaggerServe, swaggerSetup, sendOpenApiJson } from './docs/swagger.js';
 
@@ -37,6 +50,27 @@ const DEFAULT_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const DEFAULT_RATE_LIMIT_MAX = 300;
 const DEFAULT_LOGIN_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const DEFAULT_LOGIN_RATE_LIMIT_MAX = 5;
+
+/**
+ * Express solo debe recibir `false` o una lista explícita de IP/CIDR.
+ * Rechazar `true` aquí evita que una inyección directa en la fábrica
+ * reintroduzca la confianza permisiva en `X-Forwarded-For`.
+ */
+function resolveTrustedProxies(value) {
+  if (value === undefined || value === '' || value === false) {
+    return false;
+  }
+
+  if (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((entry) => typeof entry === 'string' && entry.trim() !== '')
+  ) {
+    return Object.freeze([...value]);
+  }
+
+  throw new TypeError('trust proxy debe ser false o una lista no vacía de IP/CIDR confiables.');
+}
 
 /**
  * Fábrica pura de la aplicación: no escucha puertos ni conecta a MongoDB.
@@ -63,7 +97,7 @@ export function createApp({
   const app = express();
 
   app.disable('x-powered-by');
-  app.set('trust proxy', trustProxy);
+  app.set('trust proxy', resolveTrustedProxies(trustProxy));
 
   app.use(requestId);
   app.use(createRequestLogger(logger));
@@ -135,6 +169,35 @@ export function createApp({
   const supplierController = createSupplierController({
     supplierService: resolvedServices.supplierService
   });
+  const productController = createProductController({
+    productService: resolvedServices.productService
+  });
+  const inventoryController = createInventoryController({
+    inventoryService: resolvedServices.inventoryService
+  });
+  const businessSettingsController = createBusinessSettingsController({
+    businessSettingsService: resolvedServices.businessSettingsService
+  });
+  const saleController = createSaleController({
+    salePreviewService: resolvedServices.salePreviewService,
+    saleConfirmationService: resolvedServices.saleConfirmationService,
+    saleCancellationService: resolvedServices.saleCancellationService,
+    saleListingService: resolvedServices.saleListingService
+  });
+  const ticketController = createTicketController({
+    // Misma proyección y mismas reglas de propiedad que GET /api/sales/:id.
+    saleQueryService: resolvedServices.saleCancellationService,
+    logger
+  });
+  const purchaseOrderController = createPurchaseOrderController({
+    purchaseOrderService: resolvedServices.purchaseOrderService,
+    purchaseOrderSuggestionService: resolvedServices.purchaseOrderSuggestionService
+  });
+  const reportController = createReportController({
+    reportSalesService: resolvedServices.reportSalesService,
+    reportTopProductsService: resolvedServices.reportTopProductsService,
+    reportLowStockService: resolvedServices.reportLowStockService
+  });
   const authenticate = createAuthenticate({
     tokenService: resolvedServices.tokenService,
     sessionService: resolvedServices.sessionService,
@@ -170,6 +233,43 @@ export function createApp({
     authenticate,
     authorize,
     csrf
+  }));
+  app.use('/api/products', createProductRouter({
+    productController,
+    authenticate,
+    authorize,
+    csrf
+  }));
+  app.use('/api/inventory', createInventoryRouter({
+    inventoryController,
+    authenticate,
+    authorize,
+    csrf
+  }));
+  app.use('/api/business-settings', createBusinessSettingsRouter({
+    businessSettingsController,
+    authenticate,
+    authorize,
+    csrf
+  }));
+  app.use('/api/sales', createSaleRouter({
+    saleController,
+    ticketController,
+    authenticate,
+    authorize,
+    csrf
+  }));
+  app.use('/api/purchase-orders', createPurchaseOrderRouter({
+    purchaseOrderController,
+    authenticate,
+    authorize,
+    csrf
+  }));
+  // Los GET heredan autenticación y rol admin desde el router; no CSRF.
+  app.use('/api/reports', createReportRouter({
+    reportController,
+    authenticate,
+    authorize
   }));
 
   if (includeTestRoutes) {

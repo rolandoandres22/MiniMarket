@@ -43,7 +43,7 @@ test('normaliza valores personalizados válidos', () => {
     RATE_LIMIT_WINDOW_MS: '60000',
     RATE_LIMIT_MAX: '50',
     LOG_LEVEL: 'debug',
-    TRUST_PROXY: 'true'
+    TRUST_PROXY: '10.0.0.0/8, 192.168.1.10'
   });
 
   assert.equal(config.nodeEnv, 'test');
@@ -52,7 +52,8 @@ test('normaliza valores personalizados válidos', () => {
   assert.equal(config.rateLimitWindowMs, 60000);
   assert.equal(config.rateLimitMax, 50);
   assert.equal(config.logLevel, 'debug');
-  assert.equal(config.trustProxy, true);
+  assert.deepEqual(config.trustProxy, ['10.0.0.0/8', '192.168.1.10']);
+  assert.ok(Object.isFrozen(config.trustProxy));
 });
 
 test('rechaza la falta de MONGODB_URI', () => {
@@ -110,6 +111,33 @@ test('rechaza un LOG_LEVEL desconocido', () => {
   expectConfigError({ ...baseEnv, LOG_LEVEL: 'verbose' }, /LOG_LEVEL/);
 });
 
-test('rechaza valores no booleanos en TRUST_PROXY', () => {
-  expectConfigError({ ...baseEnv, TRUST_PROXY: 'yes' }, /TRUST_PROXY/);
+test('rechaza TRUST_PROXY=true por ser permisivo', () => {
+  expectConfigError({ ...baseEnv, TRUST_PROXY: 'true' }, /TRUST_PROXY=true no está permitido/);
+});
+
+test('rechaza saltos numéricos en TRUST_PROXY', () => {
+  for (const value of ['1', '2', '10']) {
+    expectConfigError({ ...baseEnv, TRUST_PROXY: value }, /no admite saltos numéricos/);
+  }
+});
+
+test('rechaza direcciones y prefijos CIDR inválidos en TRUST_PROXY', () => {
+  for (const value of ['no-es-ip', '203.0.113.0/33', '::1/129', '10.0.0.0/x', 'loopback']) {
+    expectConfigError({ ...baseEnv, TRUST_PROXY: value }, /TRUST_PROXY/);
+  }
+});
+
+test('rechaza entradas vacías en TRUST_PROXY', () => {
+  for (const value of ['10.0.0.0/8,', ',10.0.0.0/8', '10.0.0.0/8,,192.168.1.10']) {
+    expectConfigError({ ...baseEnv, TRUST_PROXY: value }, /entrada vacía/);
+  }
+});
+
+test('acepta IPv6 y elimina duplicados en TRUST_PROXY', () => {
+  const config = loadEnv({
+    ...baseEnv,
+    TRUST_PROXY: '2001:db8::/32, ::1/128, 2001:db8::/32'
+  });
+
+  assert.deepEqual(config.trustProxy, ['2001:db8::/32', '::1/128']);
 });

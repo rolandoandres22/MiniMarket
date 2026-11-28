@@ -9,7 +9,17 @@ const categorySchema = new Schema(
     name: { type: String, required: true, maxlength: 100 },
     nameNormalized: { type: String, required: true, maxlength: 100, unique: true },
     description: { type: String, maxlength: 500 },
-    isActive: { type: Boolean, required: true, default: true }
+    isActive: { type: Boolean, required: true, default: true },
+    // ADR-032: campo técnico de serialización por categoría. Nunca se expone.
+    guardRevision: {
+      type: Number,
+      required: true,
+      default: 0,
+      validate: {
+        validator: Number.isSafeInteger,
+        message: 'Debe ser un entero seguro'
+      }
+    }
   },
   {
     timestamps: true,
@@ -20,6 +30,7 @@ const categorySchema = new Schema(
         delete ret._id;
         delete ret.__v;
         delete ret.nameNormalized;
+        delete ret.guardRevision;
         return ret;
       }
     }

@@ -1,6 +1,6 @@
 # MiniMarket API — OpenCode + OpenSpec (Windows / PowerShell)
 
-Este ZIP **sí** contiene estructura nativa de OpenSpec para **cambios pendientes**. No incluye comandos autogenerados `.opencode/`: los genera la versión instalada de OpenSpec en tu equipo al ejecutar `openspec init`. `openspec/specs/` empieza vacío porque no hay funcionalidades implementadas todavía.
+La distribución inicial **sí** contenía estructura nativa de OpenSpec para cambios pendientes y no incluía comandos autogenerados `.opencode/`: los genera la versión instalada de OpenSpec al ejecutar `openspec init`. En aquel momento `openspec/specs/` empezaba vacío porque no había funcionalidades implementadas. **Estado vigente (D31, 2026-11-27):** el backend está implementado en `src/`, hay 8 changes archivados y 8 especificaciones base en `openspec/specs/`; los changes activos son `07-tickets` (31/32) y `10-entrega` (3/15: T3, T5 y T11 tras los incrementos documentales D30 y D31).
 
 ## Requisitos
 - Node.js compatible (recomendado 22.12+; comprobar requisitos actuales de OpenSpec), npm y Git.
@@ -80,4 +80,4 @@ git init
 git add .
 git commit -m "docs: especificacion inicial OpenSpec MiniMarket API"
 ```
-El repositorio no contiene aún el backend implementado. No publiques `.env`. Antes de entregar, generar Swagger completo y ejecutar realmente las pruebas.
+El ZIP original no contenía el backend implementado; en el estado vigente el backend existe en `src/` y Swagger publica 52 operaciones en 40 paths (`/api/docs.json`). `/api/docs` y `/api/docs.json` no se auto-documentan como paths: no hay obligación contractual explícita y la decisión de alcance queda propuesta para T2 con autorización posterior. Desde D31, `TRUST_PROXY` solo admite `false` o una lista explícita de IP/CIDR del proxy real; `true` y los saltos numéricos se rechazan porque permiten suplantar `X-Forwarded-For` y evadir los rate limits. Si se declara un CIDR, bloqueá también el acceso directo al backend desde fuera del proxy. No publiques `.env`. Antes de entregar, verificar Swagger y ejecutar realmente las pruebas: ni D30 ni D31 ejecutaron la regresión general (la última registrada es D9, 1066/1066, `EXIT 0`).
