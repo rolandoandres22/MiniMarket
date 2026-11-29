@@ -158,6 +158,9 @@ function createFakeSocket(remoteAddress) {
   socket.localAddress = '127.0.0.1';
   socket.encrypted = false;
   socket.writable = true;
+  // `body-parser` consulta esta señal antes de leer: sin ella interpreta que la
+  // request ya fue consumida y descarta el cuerpo que el adaptador empujó.
+  socket.readable = true;
   socket.destroyed = false;
 
   /**
@@ -351,13 +354,25 @@ export function handleWebRequest(app, webRequest) {
     /**
      * Empuja el cuerpo de la Web Request al stream de Express, si el método lo admite.
      * GET y HEAD no llevan cuerpo: en esos casos solo se cierra el stream con `null`.
+     * La longitud se deriva de los bytes reales porque la Web Request no siempre
+     * expone `content-length`; sin esa señal `body-parser` descarta el cuerpo.
      * @returns {Promise<void>} Se resuelve cuando el cuerpo se envió y se cerró.
      */
     const sendBody = async () => {
       if (webRequest.method !== 'GET' && webRequest.method !== 'HEAD') {
         const buffer = Buffer.from(await webRequest.arrayBuffer());
-        if (buffer.length > 0) req.push(buffer);
+        if (buffer.length > 0) {
+          req.push(buffer);
+          headers['content-length'] = String(Buffer.byteLength(buffer));
+        } else {
+          // `content-length: 0` cuenta como cuerpo para `type-is`; sin él,
+          // Express conserva la ausencia de body en lugar de inventar `{}`.
+          delete headers['content-length'];
+        }
       }
+      // Los bytes empujados no tienen framings HTTP: anunciar chunked aquí haría
+      // que Express intentara decodificar un cuerpo que ya viene en claro.
+      delete headers['transfer-encoding'];
       req.push(null);
     };
 
