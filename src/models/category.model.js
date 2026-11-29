@@ -25,6 +25,14 @@ const categorySchema = new Schema(
     timestamps: true,
     toJSON: {
       virtuals: true,
+      /**
+       * Convierte el documento en JSON público con `id` en lugar de `_id`.
+       * También quita `nameNormalized` y `guardRevision`, usados por la búsqueda
+       * y el control de concurrencia, que no son datos del negocio.
+       * @param {import('mongoose').Document} doc Documento original de Mongoose.
+       * @param {Object} ret Representación plana que se va a serializar.
+       * @returns {Object} La representación pública de la categoría.
+       */
       transform(doc, ret) {
         ret.id = doc._id.toString();
         delete ret._id;
@@ -39,6 +47,12 @@ const categorySchema = new Schema(
 
 // El campo derivado se recalcula en cada guardado de documento. Los servicios
 // además lo envían explícitamente en findByIdAndUpdate.
+/**
+ * Recalcula `nameNormalized` a partir de `name` antes de validar el documento.
+ * Así el campo derivado nunca queda desactualizado al guardar el documento
+ * completo, aunque el servicio no lo haya enviado explícitamente.
+ * @returns {void} No devuelve valor; actualiza el documento a través de `this`.
+ */
 categorySchema.pre('validate', function deriveNameNormalized() {
   if (typeof this.name === 'string') {
     this.nameNormalized = normalizeCategoryName(this.name);

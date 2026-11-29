@@ -7,10 +7,24 @@ const PENDING_ORDER_FILTER = Object.freeze({ status: 'pending' });
 const PENDING_ORDER_FIELDS = 'items';
 const OBJECT_ID = /^[0-9a-fA-F]{24}$/;
 
+/**
+ * Construye el error interno (500) con el que se informan inconsistencias del
+ * reporte, nunca una corrección silenciosa de los datos.
+ *
+ * @param {string} message - Descripción del dato inconsistente.
+ * @returns {HttpError} Error `INTERNAL_ERROR` listo para lanzarse.
+ */
 function internal(message) {
   return new HttpError(500, 'INTERNAL_ERROR', message);
 }
 
+/**
+ * Lee un campo de un documento Mongoose o de un objeto plano ya convertido.
+ *
+ * @param {object} document - Documento o resultado `lean` del que se toma el dato.
+ * @param {string} field - Nombre del campo solicitado.
+ * @returns {*} Valor del campo, o `undefined` si no está presente.
+ */
 function read(document, field) {
   if (document && typeof document.get === 'function') {
     return document.get(field);
@@ -18,10 +32,27 @@ function read(document, field) {
   return document?.[field];
 }
 
+/**
+ * Compara dos valores para ordenar filas de menor a mayor.
+ *
+ * @param {*} a - Primer valor a comparar.
+ * @param {*} b - Segundo valor a comparar.
+ * @returns {number} `-1`, `0` o `1` según el orden relativo de `a` y `b`.
+ */
 function cmp(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+/**
+ * Valida un entero seguro leído del catálogo o de los pedidos pendientes.
+ *
+ * @param {*} value - Valor a verificar.
+ * @param {string} field - Campo de origen, usado en el mensaje de error.
+ * @param {object} [options] - Opciones de validación.
+ * @param {boolean} [options.allowNegative=false] - Permite explícitamente valores negativos.
+ * @returns {number} El valor validado.
+ * @throws {HttpError} 500 si no es entero seguro o no respeta el signo permitido.
+ */
 function safeInteger(value, field, { allowNegative = false } = {}) {
   if (!Number.isSafeInteger(value) || (!allowNegative && value < 0)) {
     throw internal(`Dato interno inválido: ${field}`);
@@ -29,6 +60,32 @@ function safeInteger(value, field, { allowNegative = false } = {}) {
   return value;
 }
 
+/**
+ * ADR-037: ausencia/null se informa como null; los strings válidos se conservan.
+ * Así se distingue un producto sin código de un dato corrupto del catálogo.
+ *
+ * @param {*} value - Código de barras leído del producto.
+ * @returns {string|null} El código original, o `null` cuando no está definido.
+ * @throws {HttpError} 500 si el valor no es cadena o es una cadena vacía.
+ */
+function safeBarcode(value) {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value !== 'string' || value.length === 0) {
+    throw internal('Producto del catálogo inválido');
+  }
+  return value;
+}
+
+/**
+ * Verifica los parámetros internos del reporte y rechaza los filtros de fecha,
+ * que este reporte no admite.
+ *
+ * @param {object} [query] - Parámetros ya normalizados por el validador HTTP.
+ * @returns {{page: number, limit: number}} Página y tamaño de página validados.
+ * @throws {HttpError} 500 si hay fechas o si página/límite son inválidos.
+ */
 function parseQuery(query) {
   const { from, to, page, limit } = query ?? {};
   if ((from !== undefined && from !== null) || (to !== undefined && to !== null)) {
@@ -44,6 +101,17 @@ function parseQuery(query) {
   return { page, limit };
 }
 
+/**
+ * Lee documentos con el filtro y la proyección dados, en forma plana mediante
+ * `lean`. Un fallo de lectura nunca se transforma en una lista vacía.
+ *
+ * @param {*} Model - Modelo Mongoose a consultar.
+ * @param {object} filter - Filtro de la consulta.
+ * @param {string} fields - Proyección de campos a leer.
+ * @param {string} message - Mensaje del error interno si la lectura falla.
+ * @returns {Promise<Array>} Documentos planos devueltos por `find`.
+ * @throws {HttpError} 500 si el modelo no sirve, la consulta falla o no ofrece `select`/`lean`.
+ */
 async function readDocuments(Model, filter, fields, message) {
   if (!Model || typeof Model.find !== 'function') {
     throw internal(message);
@@ -65,6 +133,13 @@ async function readDocuments(Model, filter, fields, message) {
   }
 }
 
+/**
+ * Extrae y valida el identificador de un producto del catálogo activo.
+ *
+ * @param {object} product - Producto leído de MongoDB.
+ * @returns {{productId: string, key: string}} Identificador original y su clave en minúsculas.
+ * @throws {HttpError} 500 si falta el identificador o no tiene forma de ObjectId.
+ */
 function productIdKey(product) {
   const value = read(product, '_id') ?? read(product, 'id') ?? read(product, 'productId');
   if (value === null || value === undefined) {
@@ -77,6 +152,15 @@ function productIdKey(product) {
   return { productId, key: productId.toLowerCase() };
 }
 
+/**
+ * Convierte los pedidos pendientes en un índice por producto con su saldo,
+ * traduciendo cualquier fallo de la derivación a error interno.
+ *
+ * @param {Array} orders - Pedidos `pending` leídos para el reporte.
+ * @param {Function} collectPendingByProduct - Función que deriva saldos por producto.
+ * @returns {Map<string, number>} Pendientes por clave de producto, sin duplicados.
+ * @throws {HttpError} 500 si la derivación falta, falla o devuelve datos inválidos.
+ */
 function pendingIndex(orders, collectPendingByProduct) {
   if (typeof collectPendingByProduct !== 'function') {
     throw internal('La derivación de pedidos pendientes no está disponible');
@@ -119,6 +203,13 @@ function pendingIndex(orders, collectPendingByProduct) {
  * transaccional: una escritura concurrente puede hacer que ambas lecturas
  * correspondan a instantes distintos. Toda inconsistencia interna se publica
  * como 500 INTERNAL_ERROR, nunca como stock corregido ni pendiente inexistente.
+ *
+ * @param {object} options - Dependencias del servicio.
+ * @param {*} options.ProductModel - Modelo de productos.
+ * @param {*} options.PurchaseOrderModel - Modelo de pedidos de reposición.
+ * @param {Function} [options.collectPendingByProduct] - Derivador de saldos por producto.
+ * @returns {{getLowStockReport: Function}} Servicio de consulta del reporte.
+ * @throws {TypeError} si faltan los modelos obligatorios.
  */
 export function createReportLowStockService({
   ProductModel,
@@ -131,6 +222,14 @@ export function createReportLowStockService({
     );
   }
 
+  /**
+   * Filtra los productos con stock menor o igual al mínimo, ordena por faltante
+   * y devuelve solo la página pedida junto con el total de filas.
+   *
+   * @param {object} query - Parámetros internos ya validados, con `page` y `limit`.
+   * @returns {Promise<{items: Array, page: number, limit: number, total: number, totalPages: number}>} Página del reporte.
+   * @throws {HttpError} 500 si falla alguna lectura o los datos internos son inconsistentes.
+   */
   async function getLowStockReport(query) {
     const parsed = parseQuery(query);
 
@@ -163,15 +262,21 @@ export function createReportLowStockService({
       seen.add(key);
 
       const name = read(product, 'name');
-      const barcode = read(product, 'barcode');
-      if (typeof name !== 'string' || name.length === 0 ||
-          typeof barcode !== 'string' || barcode.length === 0) {
+      const barcode = safeBarcode(read(product, 'barcode'));
+      if (typeof name !== 'string' || name.length === 0) {
         throw internal('Producto del catálogo inválido');
       }
 
-      // stock negativo es válido y no se acota; minStock nunca es negativo.
+      // IMPORTANTE: el stock negativo es un estado válido: se puede vender por
+      // encima del existente registrado. No se recorta a cero antes de comparar
+      // con `minStock`, porque eso ocultaría faltantes reales del reporte.
       const stock = safeInteger(read(product, 'stock'), 'stock', { allowNegative: true });
       const minStock = safeInteger(read(product, 'minStock'), 'minStock');
+
+      // Regla de pertenencia del reporte: bajo o en el límite. Se aplica antes
+      // de ordenar, contar y paginar para que total/totalPages coincidan.
+      if (stock > minStock) continue;
+
       const difference = minStock - stock;
       const shortage = difference > 0 ? safeInteger(difference, 'shortage') : 0;
       const pendingInOrder = pending.get(key) ?? 0;

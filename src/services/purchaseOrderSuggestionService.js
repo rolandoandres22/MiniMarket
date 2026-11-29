@@ -10,10 +10,23 @@ import { buildReplenishmentSuggestions } from '../utils/purchaseOrderSuggestions
  * internos (500), nunca errores imputables al cliente.
  */
 
+/**
+ * Construye el error interno con el que se informan datos de catálogo inconsistentes.
+ *
+ * @param {string} message - Detalle del problema detectado.
+ * @returns {HttpError} Error 500 `INTERNAL_ERROR` listo para lanzarse.
+ */
 function internalInvalid(message) {
   return new HttpError(500, 'INTERNAL_ERROR', message);
 }
 
+/**
+ * Lee un campo de un documento Mongoose o de un objeto plano ya convertido.
+ *
+ * @param {object} document - Documento o resultado `lean` del que se toma el dato.
+ * @param {string} field - Nombre del campo solicitado.
+ * @returns {*} Valor del campo, o `undefined` si no está presente.
+ */
 function read(document, field) {
   if (document && typeof document.get === 'function') {
     return document.get(field);
@@ -21,6 +34,13 @@ function read(document, field) {
   return document?.[field];
 }
 
+/**
+ * Convierte un identificador interno a cadena no vacía.
+ *
+ * @param {*} value - Identificador leído del catálogo o de un pedido.
+ * @returns {string|null} Cadena del identificador, o `null` si era nulo o indefinido.
+ * @throws {HttpError} 500 si la cadena resultante está vacía.
+ */
 function idOf(value) {
   if (value === null || value === undefined) return null;
   const id = String(value);
@@ -30,6 +50,13 @@ function idOf(value) {
   return id;
 }
 
+/**
+ * Normaliza la lista de proveedores asociados a un producto.
+ *
+ * @param {*} value - Arreglo de identificadores, o `null`/`undefined` si no hay asociación.
+ * @returns {string[]} Identificadores convertidos a cadena; arreglo vacío si no hay datos.
+ * @throws {HttpError} 500 si el valor no es un arreglo o algún identificador es inválido.
+ */
 function idsOf(value) {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value)) {
@@ -38,6 +65,14 @@ function idsOf(value) {
   return value.map(idOf);
 }
 
+/**
+ * Verifica que una cantidad interna sea un entero seguro antes de usarla.
+ *
+ * @param {*} value - Cantidad leída de MongoDB.
+ * @param {string} field - Nombre del campo, usado en el mensaje de error.
+ * @returns {number} El mismo valor ya validado.
+ * @throws {HttpError} 500 si el valor no es un entero seguro.
+ */
 function integer(value, field) {
   if (!Number.isSafeInteger(value)) {
     throw internalInvalid(`Dato interno inválido: ${field}`);
@@ -49,6 +84,10 @@ function integer(value, field) {
  * Convierte cada pedido `pending` en saldos por producto. Un producto puede
  * aparecer en varios pedidos; se suman sus pendientes derivados sin tratarlos
  * como stock disponible.
+ *
+ * @param {Array} [orders] - Pedidos `pending` ya leídos de MongoDB.
+ * @returns {Array<{productId: string, quantity: number}>} Saldos por producto, con el `productId` en minúsculas.
+ * @throws {HttpError} 500 si los pedidos, sus ítems o las cantidades internas son inválidos.
  */
 export function collectPendingByProduct(orders = []) {
   if (!Array.isArray(orders)) {
@@ -89,7 +128,18 @@ export function collectPendingByProduct(orders = []) {
   }));
 }
 
-/** Prepara la entrada de la función pura sin mutar documentos Mongoose. */
+/**
+ * Prepara la entrada de la función pura sin mutar documentos Mongoose: proyecta
+ * proveedores y productos, conserva el `barcode` ausente como `null` (ADR-037)
+ * y suma los pendientes por producto calculados aparte.
+ *
+ * @param {object} [options] - Datos ya leídos por la capa de consulta.
+ * @param {Array} [options.products] - Catálogo activo de productos.
+ * @param {Array} [options.suppliers] - Proveedores del catálogo.
+ * @param {Array} [options.orders] - Pedidos en estado `pending`.
+ * @returns {{products: Array, suppliers: Array, pendingByProduct: Array}} Entrada esperada por `buildReplenishmentSuggestions`.
+ * @throws {HttpError} 500 si algún dato interno no cumple el contrato.
+ */
 export function prepareSuggestionData({ products = [], suppliers = [], orders = [] } = {}) {
   const supplierRows = suppliers.map((supplier) => {
     const supplierId = idOf(read(supplier, '_id') ?? read(supplier, 'id') ?? read(supplier, 'supplierId'));
@@ -107,11 +157,13 @@ export function prepareSuggestionData({ products = [], suppliers = [], orders = 
   const productRows = products.map((product) => {
     const productId = idOf(read(product, '_id') ?? read(product, 'id') ?? read(product, 'productId'));
     const name = read(product, 'name') ?? '';
-    const barcode = read(product, 'barcode') ?? '';
+    const rawBarcode = read(product, 'barcode');
+    // ADR-037: ausencia se informa como null; no se inventa cadena centinela.
+    const barcode = rawBarcode === null || rawBarcode === undefined ? null : rawBarcode;
     const stock = integer(read(product, 'stock'), 'stock');
     const minStock = integer(read(product, 'minStock'), 'minStock');
     const primary = read(product, 'primarySupplier');
-    if (typeof name !== 'string' || typeof barcode !== 'string') {
+    if (typeof name !== 'string' || (barcode !== null && typeof barcode !== 'string')) {
       throw internalInvalid('Dato de catálogo inválido');
     }
     if (!productId) {
@@ -136,6 +188,17 @@ export function prepareSuggestionData({ products = [], suppliers = [], orders = 
   };
 }
 
+/**
+ * Arma el servicio de sugerencias con los modelos inyectados y comprueba que
+ * estén las tres colecciones que necesita la consulta.
+ *
+ * @param {object} options - Dependencias del servicio.
+ * @param {*} options.ProductModel - Modelo de productos.
+ * @param {*} options.SupplierModel - Modelo de proveedores.
+ * @param {*} options.PurchaseOrderModel - Modelo de pedidos de reposición.
+ * @returns {{getSuggestions: Function, prepareSuggestionData: Function, collectPendingByProduct: Function}} Servicio listo para consultar.
+ * @throws {TypeError} si falta alguno de los tres modelos.
+ */
 export function createPurchaseOrderSuggestionService({
   ProductModel,
   SupplierModel,
@@ -145,6 +208,13 @@ export function createPurchaseOrderSuggestionService({
     throw new TypeError('createPurchaseOrderSuggestionService requiere tres modelos');
   }
 
+  /**
+   * Lee catálogo activo, proveedores y pedidos `pending`, y delega el cálculo a
+   * la función pura; convierte sus errores de datos en fallos internos.
+   *
+   * @returns {Promise<Array>} Grupos deterministas por proveedor con sus productos a reponer.
+   * @throws {HttpError} 500 si los datos leídos no son válidos para la función pura.
+   */
   async function getSuggestions() {
     const products = await ProductModel.find({ isActive: true }).lean();
     const suppliers = await SupplierModel.find({}).lean();

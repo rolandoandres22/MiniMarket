@@ -46,6 +46,13 @@ const idempotencyRecordSchema = new Schema(
     timestamps: false,
     toJSON: {
       virtuals: true,
+      /**
+       * Expone el registro en JSON con `id` público y sin campos internos.
+       * Conserva la huella de la request porque es la prueba de idempotencia.
+       * @param {import('mongoose').Document} doc Documento original de Mongoose.
+       * @param {Object} ret Representación plana que se va a serializar.
+       * @returns {Object} La representación plana del registro.
+       */
       transform(doc, ret) {
         ret.id = doc._id.toString();
         delete ret._id;
@@ -56,6 +63,9 @@ const idempotencyRecordSchema = new Schema(
   }
 );
 
+// IMPORTANTE: el índice único por (scope, key) impide que un reenvío con la misma
+// clave produzca un segundo registro: la respuesta ya confirmada se recupera.
+// No hay TTL ni expiración (ADR-003) para no perder la idempotencia con el tiempo.
 idempotencyRecordSchema.index({ scope: 1, key: 1 }, { unique: true });
 
 export const IdempotencyRecordModel =

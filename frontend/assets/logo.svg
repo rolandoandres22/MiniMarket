@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="MiniMarket">
+  <rect width="64" height="64" rx="16" fill="#0ea5e9"/>
+  <path d="M20 16h24v8H20zM16 28h32l-3 20H19z" fill="#f8fafc"/>
+  <circle cx="26" cy="46" r="3" fill="#0ea5e9"/>
+  <circle cx="38" cy="46" r="3" fill="#0ea5e9"/>
+</svg>

@@ -344,3 +344,16 @@ test('T-12: el pipeline exportado no contiene etapas de escritura', () => {
   assert.equal(JSON.stringify(pipeline).includes('$out'), false);
   assert.equal(JSON.stringify(pipeline).includes('$merge'), false);
 });
+
+test('ADR-037: el ranking informa barcode null sin alterar unidades ni importes', async () => {
+  const withoutCode = item('a', { barcode: null, quantity: 3, subtotalCents: 3300 });
+  const absent = (({ barcode, ...rest }) => rest)(item('b', { quantity: 2, subtotalCents: 2200 }));
+  const { SaleModel } = createAggregateDouble([
+    sale({ id: 's1', at: FROM, items: [withoutCode, absent] })
+  ]);
+  const report = await createReportTopProductsService({ SaleModel }).getTopProductsReport(query());
+
+  assert.deepEqual(report.items.map((item) => item.barcode), [null, null]);
+  assert.deepEqual(report.items.map((item) => item.unitsSold), [3, 2]);
+  assert.deepEqual(report.items.map((item) => item.grossLineAmountCents), [3300, 2200]);
+});

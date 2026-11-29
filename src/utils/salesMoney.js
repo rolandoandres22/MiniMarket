@@ -2,6 +2,9 @@ import { fieldError, validationError } from './httpError.js';
 import { MAX_MONEY_CENTS } from './productPricing.js';
 import { expandDecimalExponential } from './productPercentage.js';
 
+// IMPORTANTE: todos los importes son centavos enteros y la aritmética usa BigInt.
+// El único redondeo es half-up (`+5000n`) del descuento porcentual.
+// Así el total no cambia por artefactos del punto flotante entre reintentos.
 /**
  * Calculadora monetaria de ventas (I1.10/I1.11, diseño §6).
  * Toda la aritmética intermedia es BigInt; el único half-up es el `+5000n`
@@ -13,6 +16,14 @@ export const MAX_SALE_MONEY_CENTS = MAX_MONEY_CENTS;
 export const MAX_SALE_QUANTITY = 999999999;
 export const SALES_DISCOUNT_TYPES = Object.freeze(['fixed', 'percentage']);
 
+/**
+ * Comprueba que un valor sea un entero seguro dentro de un rango cerrado.
+ *
+ * @param {*} value - Valor que se quiere comprobar.
+ * @param {number} min - Límite inferior inclusive.
+ * @param {number} max - Límite superior inclusive.
+ * @returns {boolean} true si el valor cumple ambos límites.
+ */
 function isSafeBetween(value, min, max) {
   return Number.isSafeInteger(value) && value >= min && value <= max;
 }
@@ -20,6 +31,11 @@ function isSafeBetween(value, min, max) {
 /**
  * Convierte un porcentaje de descuento 0..100 con hasta dos decimales a
  * centésimas de punto porcentual (`P = value × 100`) sin punto flotante.
+ *
+ * @param {*} value - Porcentaje entre 0 y 100 con hasta dos decimales.
+ * @param {Array} [details=[]] - Arreglo donde se acumulan los errores de campo.
+ * @param {string} [field='discount.value'] - Nombre del campo informado.
+ * @returns {number|undefined} Centésimas del porcentaje o undefined si es inválido.
  */
 export function parseSalesDiscountPercentage(value, details = [], field = 'discount.value') {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
@@ -53,6 +69,11 @@ export function parseSalesDiscountPercentage(value, details = [], field = 'disco
  * Calcula subtotales, descuento y total. Valida cada importe intermedio antes
  * de convertirlo a Number: un descuento grande no puede ocultar un subtotal
  * fuera de rango (R06-S03).
+ *
+ * @param {Array} items - Renglones con quantity y unitPriceCents.
+ * @param {Object} discount - Descuento de tipo fixed o percentage.
+ * @param {Array} [details=[]] - Arreglo donde se acumulan errores por campo.
+ * @returns {Object|undefined} Importes calculados en centavos o undefined si hay errores.
  */
 export function calculateSaleTotals({ items, discount }, details = []) {
   if (!Array.isArray(items) || items.length === 0) {
@@ -176,7 +197,13 @@ export function calculateSaleTotals({ items, discount }, details = []) {
   };
 }
 
-/** Variante lanzadora, con el sobre uniforme de ADR-008. */
+/**
+ * Variante lanzadora, con el sobre uniforme de ADR-008.
+ *
+ * @param {Object} dto - Datos de la venta con items y discount.
+ * @returns {Object} Importes calculados en centavos.
+ * @throws {HttpError} Error 400 si los datos o los importes son inválidos.
+ */
 export function calculateSaleTotalsOrThrow(dto) {
   const details = [];
   const result = calculateSaleTotals(dto, details);

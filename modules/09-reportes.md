@@ -2,6 +2,8 @@
 
 **Estado:** **Cierre técnico local de 09-reportes, 14/14, sin archivar OpenSpec** (I4, 2026-11-24). I1 (`GET /api/reports/sales`), I2 (`GET /api/reports/top-products`) e I3 (`GET /api/reports/low-stock`) están implementados, verificados con MongoDB real y aprobados funcionalmente; la auditoría integral I4 cerró las 14 tareas canónicas. | **Objetivo:** Reportes por fechas, ranking de productos y stock bajo. | **Avance OpenSpec:** 14/14 tareas; `10-entrega` no se inicia.
 
+**Actualización funcional (2026-11-29, `15-low-stock-report-filter`):** el usuario revocó la precisión I3 que listaba todos los productos activos. El criterio vigente de `GET /api/reports/low-stock` es `stock <= minStock`, aplicado en el servicio **antes** de ordenar, calcular contadores y paginar. Es un cambio **BREAKING** del contrato; `/sales` y `/top-products` no se modifican. Las secciones históricas de I1–I4 se conservan como evidencia de esa ronda, no como descripción del comportamiento actual.
+
 ## Requisitos de origen
 Consultar `reference/01-requisitos.md` y `reference/04-datos-y-reglas.md`, además del contrato `reference/03-contratos-api.md`. No reinterpretar permisos ni reglas aprobadas. Respaldo adicional: `reference/02-arquitectura.md:17,20`, `reference/05-criterios-aceptacion.md:6,17` y `reference/06-plan.md:15`.
 
@@ -25,7 +27,7 @@ P09-00…P09-08 quedan **verificados funcionalmente** por I1, I2 e I3 (secciones
 
 - `GET /api/reports/sales`: `from`, `to` (ISO 8601 con zona), `page`, `limit`; responde `summary` de todo el período (`salesCount`, `revenueCents`) más `items` diarios paginados.
 - `GET /api/reports/top-products`: `from`/`to` opcionales e indivisibles, `page`, `limit` (default 10, máx 100); responde `unitsSold` y `grossLineAmountCents` desde snapshots, orden `unitsSold DESC`, `productId ASC`.
-- `GET /api/reports/low-stock`: `page`, `limit`; responde `stock`, `minStock`, `shortage = max(0, minStock - stock)` y `pendingInOrder` aparte, solo de pedidos `pending`.
+- `GET /api/reports/low-stock`: `page`, `limit`; incluye solo activos con `stock <= minStock` y responde `stock`, `minStock`, `shortage = max(0, minStock - stock)` y `pendingInOrder` aparte, solo de pedidos `pending`. El filtro se aplica antes de paginar; `total` y `totalPages` cubren únicamente ese conjunto.
 
 Paginación ADR-028 `{ items, page, limit, total, totalPages }`, errores ADR-008 sin `422`, admin-only, `GET` sin CSRF y cero escrituras. Detalle completo en `openspec/changes/09-reportes/design.md`, § Contratos HTTP.
 
@@ -153,3 +155,13 @@ I0 documental (sin casillas marcadas) → **I1 `/reports/sales` implementado, au
 - `/top-products` puede repetir un `details[]` de snapshot si a una línea le falta solo una de las fechas usadas para desempatar; no altera sumas ni el orden determinista restante.
 - La ausencia de escrituras se sostiene en guardias de dobles, conteos de colecciones y comparación de documentos; no se instrumentaron todas las sesiones de MongoDB.
 - Los 13 `operationId` ausentes en operaciones preexistentes de 05/08 y la discrepancia heredada entre `01:15` y 06 quedan fuera de alcance. No se declara concurrencia sobre los reportes ni coherencia transaccional entre lecturas.
+
+## Corrección funcional de stock bajo (`15-low-stock-report-filter`, 2026-11-29)
+
+- **Causa raíz:** `src/services/reportLowStockService.js` solo aplicaba `{ isActive: true }`, calculaba `shortage` para todos los activos y paginaba después; `frontend/js/pages/reports.js` no filtraba. Por eso se publicaban filas con `stock > minStock` y `shortage = 0` (Listerine 5/2, Gillette 6/3, Pasta de dientes 9/3).
+- **Cambio mínimo:** `if (stock > minStock) continue;` después de validar `name`, `barcode`, `stock` y `minStock`, y antes de construir `rows`. Se conservan `shortage`, `pendingInOrder`, orden, envelope, permisos y seguridad. El estado vacío de Reportes ahora dice «No hay productos con stock bajo en este momento».
+- **Regla exacta:** incluir activos con stock menor, igual, cero o negativo respecto del mínimo; excluir stock superior e inactivos. `total` y `totalPages` se calculan sobre las filas incluidas, nunca sobre una página ya filtrada en el navegador.
+- **Archivos afectados:** `src/services/reportLowStockService.js`, `src/docs/openapi.js`, `frontend/js/pages/reports.js`, `tests/unit/reportLowStockService.test.js`, `tests/unit/openapiContracts.test.js`, `tests/integration/reportLowStockAtlas.test.js`, el nuevo `tests/unit/frontendReportsLowStock.test.js`, artefactos del change, `README.md`, `modules/09-reportes.md`, `reference/07-registro-de-decisiones.md` y `modules/10-entrega.md`.
+- **Focales ejecutadas:** `node --test tests/unit/reportLowStockService.test.js` → 31/31; `node --test tests/unit/openapiContracts.test.js` → 50/50; `node --test tests/unit/frontendReportsLowStock.test.js` → 3/3. `node --check tests/integration/reportLowStockAtlas.test.js` → sintaxis válida.
+- **Integración real:** la suite opt-in `reportLowStockAtlas.test.js` se actualizó a tres filas esperadas (`b` −5/10, `a` 3/10, `f` 85/90), `total=3` y `totalPages=1`, con exclusión explícita de `c` 12/10 y `d` 20/0; **no se ejecutó** en esta ronda por la restricción de no modificar bases. No se afirma su aprobación real.
+- **Documentación:** OpenAPI marca el cambio como **BREAKING** en descripción/example; la decisión se registró en `reference/07` sin reescribir ADR, decisiones históricas ni changes archivados. `12-dashboard-seller`, `13-stock-busqueda-productos`, `14-configuracion-seccion` y este change siguen sin archivarse. El detalle de la regresión general queda en `modules/10-entrega.md`.

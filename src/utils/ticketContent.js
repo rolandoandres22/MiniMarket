@@ -34,6 +34,15 @@ const PAYMENT_LABELS = Object.freeze({
   transfer: 'Transferencia'
 });
 
+/**
+ * Comprueba que el valor sea un objeto y registra un error cuando no lo es.
+ * Devuelve `undefined` para que el llamador deje de leer ese campo.
+ *
+ * @param {*} value - Valor a comprobar.
+ * @param {string} field - Ruta del campo usada en el error.
+ * @param {object[]} details - Lista donde se acumulan los errores de validación.
+ * @returns {object|undefined} El objeto validado o `undefined`.
+ */
 function requireObject(value, field, details) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     details.push(fieldError(field, 'Debe ser un objeto'));
@@ -42,10 +51,27 @@ function requireObject(value, field, details) {
   return value;
 }
 
+/**
+ * Reutiliza el validador de texto del ticket con las opciones recibidas.
+ *
+ * @param {*} value - Texto a validar.
+ * @param {string} field - Ruta del campo.
+ * @param {object[]} details - Lista de errores de validación.
+ * @param {{ allowEmpty?: boolean }} options - Opciones, por ejemplo permitir vacío.
+ * @returns {string|undefined} El texto válido o `undefined`.
+ */
 function requireText(value, field, details, options) {
   return validateTicketText(value, field, details, options);
 }
 
+/**
+ * Acepta solo números finitos y anota el error correspondiente si no lo son.
+ *
+ * @param {*} value - Valor a comprobar.
+ * @param {string} field - Ruta del campo.
+ * @param {object[]} details - Lista de errores de validación.
+ * @returns {number|undefined} El número válido o `undefined`.
+ */
 function requireFiniteNumber(value, field, details) {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     details.push(fieldError(field, 'Debe ser un número finito'));
@@ -54,14 +80,37 @@ function requireFiniteNumber(value, field, details) {
   return value;
 }
 
+/**
+ * Interpreta una fecha persistida mediante el parser común del ticket.
+ *
+ * @param {*} value - Fecha a interpretar.
+ * @param {string} field - Ruta del campo.
+ * @param {object[]} details - Lista de errores de validación.
+ * @returns {Date|undefined} Fecha interpretada o `undefined`.
+ */
 function requireDate(value, field, details) {
   return parseTicketDate(value, field, details);
 }
 
+/**
+ * Arma una línea declarativa del ticket con tipo, texto y datos adicionales.
+ *
+ * @param {string} kind - Tipo de línea, usado por la maquetación.
+ * @param {string} text - Texto ya compuesto de la línea.
+ * @param {object} [extra={}] - Campos extra, como `lines` o importes.
+ * @returns {object} Descripción de la línea.
+ */
 function line(kind, text, extra = {}) {
   return { kind, text, ...extra };
 }
 
+/**
+ * Lee el descuento persistido y conserva solo tipo, valor y monto en centavos.
+ *
+ * @param {*} source - Bloque `discount` de la venta.
+ * @param {object[]} details - Lista de errores de validación.
+ * @returns {{type: string, value: number, amountCents: number}|undefined} Descuento leído o `undefined`.
+ */
 function readDiscount(source, details) {
   const discount = requireObject(source, 'discount', details);
   if (!discount) {
@@ -80,6 +129,14 @@ function readDiscount(source, details) {
   return { type: discount.type, value, amountCents };
 }
 
+/**
+ * Prepara la etiqueta legible del descuento según sea fijo o porcentual.
+ * Formatea valor y monto sin alterar los importes históricos.
+ *
+ * @param {{type: string, value: number, amountCents: number}} discount - Descuento validado.
+ * @param {object[]} details - Lista de errores de formato.
+ * @returns {object} Descuento con textos y etiqueta listos para mostrar.
+ */
 function describeDiscount(discount, details) {
   let valueText;
   let label;
@@ -103,9 +160,15 @@ function describeDiscount(discount, details) {
 }
 
 /**
+ * Convierte la proyección pública de una venta en contenido determinista del ticket.
+ * Valida la forma, comprueba la coherencia de los importes históricos y arma
+ * las secciones y líneas que después consumirá la maquetación.
+ *
  * @param {object} saleProjection proyección pública de Sale.
  * @param {{ lineChars?: number }} [options] presupuesto lógico de envolvente.
  * @returns {object} contenido comercial determinista y sin efectos secundarios.
+ * @throws {HttpError} con 400 si faltan campos, hay tipos/enums inválidos o texto no admitido.
+ * @throws {TicketDataIntegrityError} si los importes persistidos son incoherentes.
  */
 export function buildTicketContent(saleProjection, { lineChars = DEFAULT_TICKET_LINE_CHARS } = {}) {
   const details = [];

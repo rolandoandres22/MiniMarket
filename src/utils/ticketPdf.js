@@ -20,6 +20,13 @@ export const DEFAULT_TICKET_METADATA_POLICY = Object.freeze({
 const BLACK = rgb(0, 0, 0);
 const WHITE = rgb(1, 1, 1);
 
+/**
+ * Fusiona la política recibida con la predeterminada y valida que sea un objeto.
+ *
+ * @param {object|undefined} policy - Política de metadata opcional.
+ * @returns {object} Política completa lista para aplicar al documento.
+ * @throws {TicketLayoutError} si se entrega una política que no es un objeto.
+ */
 function resolvePolicy(policy) {
   if (policy !== undefined && (!policy || typeof policy !== 'object' || Array.isArray(policy))) {
     throw new TicketLayoutError('La política de metadata no es válida', [
@@ -29,6 +36,12 @@ function resolvePolicy(policy) {
   return { ...DEFAULT_TICKET_METADATA_POLICY, ...(policy ?? {}) };
 }
 
+/**
+ * Comprueba que el layout tenga páginas con dimensiones y líneas utilizables.
+ *
+ * @param {object} layout - Layout producido por `buildTicketLayout`.
+ * @throws {TicketLayoutError} si faltan páginas, número de venta o datos de página.
+ */
 function assertPageGeometry(layout) {
   if (!layout || !Array.isArray(layout.pages) || typeof layout.saleNumber !== 'string') {
     throw new TicketLayoutError('El layout del ticket no es válido', [
@@ -44,6 +57,15 @@ function assertPageGeometry(layout) {
   }
 }
 
+/**
+ * Calcula la X inicial de un texto, centrándolo respecto del ancho de página.
+ * Si la línea no está centrada, conserva la X que ya trae.
+ *
+ * @param {object} line - Línea con `align` y `x`.
+ * @param {number} width - Ancho del texto a dibujar.
+ * @param {number} pageWidth - Ancho de la página.
+ * @returns {number} Coordenada X de inicio.
+ */
 function horizontalX(line, width, pageWidth) {
   if (line.align === 'center') {
     return (pageWidth - width) / 2;
@@ -51,6 +73,17 @@ function horizontalX(line, width, pageWidth) {
   return line.x;
 }
 
+/**
+ * Dibuja en la página una regla o el texto de una línea del layout.
+ * Convierte la posición medida desde arriba a la coordenada PDF desde abajo.
+ *
+ * @param {object} page - Página de pdf-lib sobre la que dibujar.
+ * @param {object} line - Línea del layout con posición y contenido.
+ * @param {number} pageHeight - Altura de la página.
+ * @param {number} pageWidth - Ancho de la página.
+ * @param {{regular: object, bold: object}} fonts - Fuentes incrustadas en el documento.
+ * @throws {TicketLayoutError} si la línea no tiene texto o no se puede codificar.
+ */
 function drawLine(page, line, pageHeight, pageWidth, fonts) {
   if (line.type === 'rule') {
     const centerFromTop = line.top + line.lineHeight / 2;
@@ -112,6 +145,9 @@ function drawLine(page, line, pageHeight, pageWidth, fonts) {
 }
 
 /**
+ * Genera el PDF en memoria a partir del layout, sin disco, red ni USB.
+ * Aplica la metadata, incrusta las fuentes y dibuja cada página con sus líneas.
+ *
  * @param {object} layout resultado de `buildTicketLayout`.
  * @param {object} [metadataPolicy] política de metadata; se fusiona con la default.
  * @returns {Promise<Uint8Array>} PDF válido en memoria.
@@ -127,8 +163,8 @@ export async function renderPdf(layout, metadataPolicy = DEFAULT_TICKET_METADATA
   document.setCreator(policy.creator);
   document.setProducer(policy.producer);
   document.setKeywords(Array.isArray(policy.keywords) ? [...policy.keywords] : []);
-  // `PDFDocument.create()` precarga CreationDate/ModDate con el reloj actual.
-  // Se eliminan del diccionario Info: la metadata queda estable y sin reloj.
+  // IMPORTANTE: `PDFDocument.create()` precarga CreationDate/ModDate con el reloj actual.
+  // IMPORTANTE: se borran del diccionario Info para dejar metadata estable y sin reloj.
   const info = document.context.lookup(document.context.trailerInfo.Info);
   if (info) {
     info.delete(PDFName.of('CreationDate'));

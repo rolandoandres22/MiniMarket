@@ -8,6 +8,14 @@ import { createShutdownHandler } from './utils/shutdown.js';
 
 dotenv.config({ quiet: true });
 
+/**
+ * Pone en marcha el proceso HTTP: valida el entorno, conecta a MongoDB, crea la
+ * app, abre el puerto registrado y prepara el apagado ordenado ante SIGINT y SIGTERM.
+ * Si falla la configuración o el arranque, informa del motivo y termina el proceso
+ * con código 1 antes de seguir levantando servicios.
+ * @returns {Promise<void>} Se resuelve cuando el servidor ya está escuchando y el
+ * cierre graceful quedó registrado; no devuelve la instancia del servidor.
+ */
 async function start() {
   let config;
 
@@ -50,6 +58,9 @@ async function start() {
       logger
     });
 
+    // IMPORTANTE: el apagado debe cerrar el servidor y desconectar MongoDB
+    // antes de terminar el proceso, para no cortar requests en curso ni dejar
+    // conexiones abiertas sin liberar.
     process.on('SIGINT', () => shutdown('SIGINT'));
     process.on('SIGTERM', () => shutdown('SIGTERM'));
   } catch (error) {

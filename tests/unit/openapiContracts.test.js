@@ -86,6 +86,11 @@ const BASELINE = [
   ['PATCH /api/products/{id}/status', ['csrfToken', 'sessionCookie'], [200, 400, 401, 403, 404, 409, 429, 500], [], true]
 ];
 
+// 13-stock-busqueda-productos: única ruta aditiva, sin tocar los contratos de ADR-034.
+const PRODUCT_BARCODE_SEARCH = [
+  ['GET /api/products/search/barcode', ['sessionCookie'], [200, 400, 401, 403, 429, 500], ['query:page', 'query:limit', 'query:categoryId', 'query:supplierId', 'query:isActive', 'query:barcode'], false]
+];
+
 const INVENTORY = [
   ['POST /api/inventory/entries', ['csrfToken', 'sessionCookie'], [201, 400, 401, 403, 404, 409, 500], ['header:Idempotency-Key'], true],
   ['POST /api/inventory/adjustments', ['csrfToken', 'sessionCookie'], [201, 400, 401, 403, 404, 409, 500], ['header:Idempotency-Key'], true],
@@ -161,6 +166,17 @@ const SALES_LIST = [
   ]
 ];
 
+// ADR-038: lectura agregada individual del seller, sin parámetros de consulta.
+const SALES_DASHBOARD = [
+  [
+    'GET /api/sales/mine',
+    ['sessionCookie'],
+    [200, 400, 401, 403, 429, 500],
+    [],
+    false
+  ]
+];
+
 // P7 de 08-pedidos: siete rutas canónicas (03:33-39) como nueve operaciones HTTP.
 // GET con sesión; POST/PATCH con sesión + CSRF. Solo recepciones exige Idempotency-Key.
 const PURCHASE_ORDERS = [
@@ -191,10 +207,12 @@ const PREVIOUS_OPERATIONS =
 const OPERATIONS_THROUGH_I5 = PREVIOUS_OPERATIONS + SALES_CONFIRM.length + SALES_I5.length;
 const OPERATIONS_THROUGH_07 = OPERATIONS_THROUGH_I5 + SALES_TICKET.length;
 // P7 amplía el total a 49; I1 de 09 agrega una operación (50), I2 otra (51),
-// I3 otra (52) y D32 el listado de ventas (53), con 40 rutas.
+// I3 otra (52), D32 el listado de ventas (53), ADR-038 el resumen del seller (54) y
+// 13-stock-busqueda-productos la búsqueda por prefijo (55), con 42 rutas.
 const TOTAL_OPERATIONS =
-  OPERATIONS_THROUGH_07 + SALES_LIST.length + PURCHASE_ORDERS.length + SALES_REPORT.length +
-  TOP_PRODUCTS_REPORT.length + LOW_STOCK_REPORT.length;
+  OPERATIONS_THROUGH_07 + SALES_LIST.length + SALES_DASHBOARD.length + PURCHASE_ORDERS.length +
+  SALES_REPORT.length + TOP_PRODUCTS_REPORT.length + LOW_STOCK_REPORT.length +
+  PRODUCT_BARCODE_SEARCH.length;
 
 function assertContracts(entries) {
   const found = operations();
@@ -445,7 +463,7 @@ test('el documento no contiene rutas, esquemas ni claves duplicadas', () => {
   assert.deepEqual(repeated(topLevel), [], 'Claves duplicadas en la raíz del documento');
   assert.deepEqual(repeated(paths), [], 'Rutas duplicadas');
   assert.deepEqual(repeated(schemas), [], 'Esquemas duplicados');
-  assert.equal(paths.length, 40);
+  assert.equal(paths.length, 42);
 });
 
 test('todas las referencias $ref del documento se resuelven', () => {
@@ -713,13 +731,13 @@ test('P7-20: numeración atómica única y versión optimista propia del pedido'
 // ─────────────────────────────────────────────────────────────────────────
 // I1, I2 e I3 de 09-reportes: contratos publicados sin alterar los previos.
 // ─────────────────────────────────────────────────────────────────────────
-test('I1-01: OpenAPI publica 53 operaciones y 40 rutas', () => {
+test('I1-01: OpenAPI publica 55 operaciones y 42 rutas', () => {
   assert.ok(openApiSpec.tags.some((item) => item.name === 'Reportes'), 'Falta tag Reportes');
   assertContracts(SALES_REPORT);
   assertContracts(TOP_PRODUCTS_REPORT);
   assertContracts(LOW_STOCK_REPORT);
   assert.equal(operations().length, TOTAL_OPERATIONS);
-  assert.equal(Object.keys(openApiSpec.paths).length, 40);
+  assert.equal(Object.keys(openApiSpec.paths).length, 42);
   assert.equal(Object.keys(openApiSpec.paths['/api/reports/sales']).length, 1);
   assert.equal(Object.keys(openApiSpec.paths['/api/reports/top-products']).length, 1);
   assert.equal(Object.keys(openApiSpec.paths['/api/reports/low-stock']).length, 1);
@@ -881,7 +899,9 @@ test('I3-01: la operación de stock bajo usa solo sesión, es GET y documenta AD
   for (const text of [
     'Solo admin',
     'GET no exige CSRF',
-    'todos',
+    '`stock <= minStock`',
+    'se excluyen',
+    'antes de ordenar',
     'productos activos',
     'shortage = max(0, minStock - stock)',
     'stock negativo',
@@ -937,7 +957,10 @@ test('I3-03: esquemas públicos, ejemplo válido y sin campos internos', () => {
   ]);
   assert.equal(example.items[0].stock, -5);
   assert.equal(example.items[0].shortage, 15);
-  assert.equal(example.items[1].shortage, 0);
+  assert.equal(example.items[1].shortage, 1);
+  assert.equal(example.items[2].stock, example.items[2].minStock);
+  assert.equal(example.items[2].shortage, 0);
+  assert.ok(example.items.every((item) => item.stock <= item.minStock));
 
   const text = JSON.stringify([schemas.LowStockProduct, schemas.LowStockReportResponse, example]);
   for (const technical of [
@@ -993,7 +1016,7 @@ test('D31-03: GET y rutas públicas no exigen CSRF', () => {
 
 test('D31-04: la corrección conserva operaciones, paths y referencias', () => {
   assert.equal(operations().length, TOTAL_OPERATIONS);
-  assert.equal(Object.keys(openApiSpec.paths).length, 40);
+  assert.equal(Object.keys(openApiSpec.paths).length, 42);
   assert.equal(openApiSpec.paths['/api/docs'], undefined);
   assert.equal(openApiSpec.paths['/api/docs.json'], undefined);
   assert.ok(openApiSpec.paths['/api/sales'].get, 'D32 agregó el listado contractual');
@@ -1050,10 +1073,10 @@ test('D31-05: la coherencia GET/POST/PATCH conserva permisos y cuerpos', () => {
 // D32: cierre del contrato literal `POST/GET /api/sales` sin tocar los
 // permisos ya aprobados de detalle, ticket, cancelación ni el AND de D31.
 // ─────────────────────────────────────────────────────────────────────────
-test('D32-09: OpenAPI documenta GET /api/sales con 53 operaciones y 40 paths', () => {
+test('D32-09: OpenAPI documenta GET /api/sales con 55 operaciones y 42 paths', () => {
   assertContracts(SALES_LIST);
   assert.equal(operations().length, TOTAL_OPERATIONS);
-  assert.equal(Object.keys(openApiSpec.paths).length, 40);
+  assert.equal(Object.keys(openApiSpec.paths).length, 42);
   assert.equal(Object.keys(openApiSpec.paths['/api/sales']).length, 2);
 
   const operation = openApiSpec.paths['/api/sales'].get;
@@ -1064,7 +1087,7 @@ test('D32-09: OpenAPI documenta GET /api/sales con 53 operaciones y 40 paths', (
 
   const documented = JSON.stringify(operation);
   for (const text of [
-    'admin o seller', 'No exige CSRF', 'listado general', 'ventas propias',
+    'admin o seller', 'No exige CSRF', 'ADR-038', 'listado general', 'ventas propias',
     'createdAt DESC, _id DESC', 'confirmation', 'No escribe'
   ]) {
     assert.ok(documented.includes(text), `La descripción debe documentar ${text}`);
@@ -1072,6 +1095,33 @@ test('D32-09: OpenAPI documenta GET /api/sales con 53 operaciones y 40 paths', (
 
   assert.equal(openApiSpec.paths['/api/docs'], undefined);
   assert.equal(openApiSpec.paths['/api/docs.json'], undefined);
+});
+
+test('ADR-038: OpenAPI documenta GET /api/sales/mine sin parámetros y solo para seller', () => {
+  assertContracts(SALES_DASHBOARD);
+  assert.equal(operations().length, TOTAL_OPERATIONS);
+  assert.equal(Object.keys(openApiSpec.paths).length, 42);
+
+  const operation = openApiSpec.paths['/api/sales/mine'].get;
+  assert.equal(operation.operationId, 'getMySalesDashboard');
+  assert.equal(operation.requestBody, undefined);
+  assert.deepEqual(operation.parameters, undefined);
+  assert.deepEqual(securityKeys(operation), ['sessionCookie']);
+  assert.equal(requiresSessionAndCsrf(operation), false);
+
+  const documented = JSON.stringify(operation);
+  for (const text of [
+    'ADR-038', 'solo lectura', 'seller', 'Sin CSRF', 'sin parámetros',
+    'America/Argentina/Buenos_Aires', 'últimas', 'canceladas', '400 VALIDATION_ERROR'
+  ]) {
+    assert.ok(documented.includes(text), `La descripción debe documentar ${text}`);
+  }
+
+  const schema = openApiSpec.components.schemas.SellerDashboardResponse;
+  assert.deepEqual(schema.required, ['summary', 'items']);
+  assert.equal(schema.properties.summary.$ref, '#/components/schemas/SellerDashboardSummary');
+  assert.equal(schema.properties.items.maxItems, 5);
+  assert.equal(schema.properties.items.items.$ref, '#/components/schemas/SaleDetailResponse');
 });
 
 test('D32-10: el envelope de ventas es público, paginado y sin filtros nuevos', () => {
@@ -1093,4 +1143,41 @@ test('D32-10: el envelope de ventas es público, paginado y sin filtros nuevos',
   ]) {
     assert.equal(documented.includes(hidden), false, `El envelope publica ${hidden}`);
   }
+});
+
+// ─────────────────────────────────────────────────────────────────────────
+// 13-stock-busqueda-productos: contrato aditivo de búsqueda por prefijo.
+// ─────────────────────────────────────────────────────────────────────────
+test('13-01: OpenAPI publica GET /api/products/search/barcode sin tocar los contratos previos', () => {
+  assertContracts(BASELINE);
+  assertContracts(PRODUCT_BARCODE_SEARCH);
+  assert.equal(operations().length, TOTAL_OPERATIONS);
+  assert.equal(Object.keys(openApiSpec.paths).length, 42);
+  assert.ok(openApiSpec.tags.some((item) => item.name === 'Inventario'), 'Falta tag Inventario');
+
+  const ids = operations().map(({ operation }) => operation.operationId).filter(Boolean);
+  assert.equal(new Set(ids).size, ids.length, 'operationId repetido');
+
+  const operation = openApiSpec.paths['/api/products/search/barcode'].get;
+  assert.equal(operation.operationId, 'searchProductsByBarcode');
+  assert.deepEqual(securityKeys(operation), ['sessionCookie']);
+  assert.equal(requiresSessionAndCsrf(operation), false);
+  assert.deepEqual(responseCodes(operation), [200, 400, 401, 403, 429, 500]);
+
+  const barcode = operation.parameters.find((parameter) => parameter.name === 'barcode');
+  assert.equal(barcode.required, true);
+  assert.equal(barcode.schema.pattern, '^[A-Z0-9_-]{1,64}$');
+  assert.equal(barcode.schema.maxLength, 64);
+  assert.equal(
+    (operation.parameters ?? []).map((parameter) => `${parameter.in}:${parameter.name}`).join(','),
+    'query:page,query:limit,query:categoryId,query:supplierId,query:isActive,query:barcode'
+  );
+
+  const documented = JSON.stringify(operation);
+  for (const text of ['prefijo anclado', 'NFKC', 'activos e inactivos', 'No modifica']) {
+    assert.ok(documented.includes(text), `La descripción debe documentar ${text}`);
+  }
+  assert.equal(documented.includes('barcodeNormalized"'), false);
+  assert.ok(openApiSpec.paths['/api/products/search'].get, 'Se perdió /api/products/search');
+  assert.ok(openApiSpec.paths['/api/products/barcode/{code}'].get, 'Se perdió /barcode/:code');
 });

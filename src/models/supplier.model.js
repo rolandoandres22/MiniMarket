@@ -16,6 +16,13 @@ const supplierSchema = new Schema(
     timestamps: true,
     toJSON: {
       virtuals: true,
+      /**
+       * Convierte el proveedor a JSON con `id` público y sin `_id` ni `__v`.
+       * El CUIT se conserva porque es dato de negocio y no un campo técnico.
+       * @param {import('mongoose').Document} doc Documento original de Mongoose.
+       * @param {Object} ret Representación plana que se va a serializar.
+       * @returns {Object} La representación pública del proveedor.
+       */
       transform(doc, ret) {
         ret.id = doc._id.toString();
         delete ret._id;

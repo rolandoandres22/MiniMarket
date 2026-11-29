@@ -15,9 +15,16 @@ const adminIntegritySchema = new Schema(
 export const AdminIntegrityModel =
   mongoose.models.AdminIntegrity || mongoose.model('AdminIntegrity', adminIntegritySchema);
 
+// IMPORTANTE: el upsert con $setOnInsert es idempotente: si dos procesos arrancan
+// juntos, uno inserta y el otro recibe E11000, que se interpreta como "ya existe".
+// Así se conserva la revisión acumulada y no se reinicia la auditoría.
 /**
- * Inicialización idempotente del documento único. Un `upsert` concurrente puede
- * producir E11000; en ese caso otro proceso ya creó el documento y se continúa.
+ * Crea, si todavía no existe, el documento único de integridad del administrador.
+ * Ante una inserción simultánea, acepta el error de duplicado como una creación
+ * ajena ya concretada y termina sin modificar la revisión existente.
+ * @param {import('mongoose').Model} [model] Colección a inicializar; por defecto AdminIntegrityModel.
+ * @returns {Promise<void>} Resuelve cuando el documento existe, sin devolver valor.
+ * @throws {Error} Re-lanza cualquier error distinto de E11000.
  */
 export async function ensureAdminIntegrity(model = AdminIntegrityModel) {
   try {

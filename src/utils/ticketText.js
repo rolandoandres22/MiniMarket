@@ -17,15 +17,37 @@ export const TICKET_TIME_ZONE = 'America/Argentina/Buenos_Aires';
 const CONTROL_CHARACTER = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u;
 const REPLACEMENT_CHARACTER = '\uFFFD';
 
+/**
+ * Arma el detalle de error de campo que comparten los validadores del módulo.
+ *
+ * @param {string} field - Nombre del campo inválido.
+ * @param {string} message - Motivo de la invalidez.
+ * @returns {object} Detalle con `field` y `message`.
+ */
 function invalidDetail(field, message) {
   return fieldError(field, message);
 }
 
+/**
+ * Cuenta caracteres como puntos de código, no unidades UTF-16.
+ *
+ * @param {string} text - Texto a medir.
+ * @returns {number} Cantidad de puntos de código.
+ */
 function codePointLength(text) {
   return Array.from(text).length;
 }
 
-/** Valida texto humano sin reemplazar caracteres ni truncarlo. */
+/**
+ * Valida texto humano sin reemplazar caracteres ni truncarlo.
+ * Rechaza cadenas vacías (salvo `allowEmpty`), caracteres de control y el de reemplazo.
+ *
+ * @param {*} value - Texto a validar.
+ * @param {string} field - Nombre del campo para el detalle de error.
+ * @param {object[]} details - Lista donde se acumulan los detalles inválidos.
+ * @param {{ allowEmpty?: boolean }} [options={}] - Permite texto vacío cuando es `true`.
+ * @returns {string|undefined} El texto original o `undefined` si no es válido.
+ */
 export function validateTicketText(value, field, details, { allowEmpty = false } = {}) {
   if (typeof value !== 'string') {
     details.push(invalidDetail(field, 'Debe ser una cadena de texto'));
@@ -47,7 +69,15 @@ export function validateTicketText(value, field, details, { allowEmpty = false }
   return value;
 }
 
-/** Valida un importe entero de centavos dentro del rango aprobado en 06. */
+/**
+ * Valida un importe entero de centavos dentro del rango aprobado en 06.
+ * No convierte el valor: lo devuelve tal cual cuando cumple el rango.
+ *
+ * @param {*} value - Importe en centavos.
+ * @param {string} field - Nombre del campo para el error.
+ * @param {object[]} details - Lista de errores.
+ * @returns {number|undefined} El importe válido o `undefined`.
+ */
 export function validateTicketMoneyCents(value, field, details) {
   if (!Number.isSafeInteger(value) || value < 0 || value > MAX_SALE_MONEY_CENTS) {
     details.push(
@@ -61,6 +91,11 @@ export function validateTicketMoneyCents(value, field, details) {
 /**
  * Formato ARS con separadores de es-AR (miles `.` y decimal `,`) construido
  * desde centavos enteros con BigInt. No usa Intl ni punto flotante.
+ *
+ * @param {number} cents - Importe en centavos.
+ * @param {string} [field='importe'] - Nombre del campo para el error.
+ * @param {object[]} [details=[]] - Lista donde se registra un importe inválido.
+ * @returns {string|undefined} Texto formateado o `undefined` si no es válido.
  */
 export function formatArsMoney(cents, field = 'importe', details = []) {
   const valid = validateTicketMoneyCents(cents, field, details);
@@ -78,6 +113,11 @@ export function formatArsMoney(cents, field = 'importe', details = []) {
 /**
  * Formatea el valor porcentual ya validado por 06. No calcula el descuento:
  * solo produce una etiqueta legible desde el valor persistido.
+ *
+ * @param {number} value - Porcentaje persistido.
+ * @param {string} field - Nombre del campo para los errores.
+ * @param {object[]} details - Lista donde se registran las representaciones inválidas.
+ * @returns {string|undefined} Etiqueta con el porcentaje o `undefined`.
  */
 export function formatTicketPercentage(value, field, details) {
   const decimal = expandDecimalExponential(value);
@@ -109,7 +149,15 @@ export function formatTicketPercentage(value, field, details) {
   return `${pesos.toString()},${trimmed}%`;
 }
 
-/** Convierte un valor persistido de fecha a Date sin consultar el reloj actual. */
+/**
+ * Convierte un valor persistido de fecha a Date sin consultar el reloj actual.
+ * Acepta `Date`, cadena o número y descarta los valores que no den una fecha válida.
+ *
+ * @param {*} value - Fecha persistida a interpretar.
+ * @param {string} field - Nombre del campo para el error.
+ * @param {object[]} details - Lista de errores.
+ * @returns {Date|undefined} Fecha interpretada o `undefined`.
+ */
 export function parseTicketDate(value, field, details) {
   let date;
   if (value instanceof Date) {
@@ -144,6 +192,13 @@ const ARGENTINA_DATE_FORMATTER = new Intl.DateTimeFormat('es-AR', {
   second: '2-digit'
 });
 
+/**
+ * Presenta un instante como fecha y hora de Argentina con formato fijo.
+ * Toma los componentes del formateador IANA en vez de usar la zona del servidor.
+ *
+ * @param {Date} date - Instante a mostrar.
+ * @returns {string} Texto con día/mes/año y hora en 24 horas.
+ */
 export function formatTicketDate(date) {
   const parts = {};
   for (const part of ARGENTINA_DATE_FORMATTER.formatToParts(date)) {
@@ -161,6 +216,11 @@ export function formatTicketDate(date) {
  * Envuelve texto por palabras y, si una palabra excede el límite, por puntos
  * de código. Conserva todos los caracteres: `lines.join('') === text`.
  * `maxChars` es un presupuesto lógico para I3, no un ancho físico en puntos.
+ *
+ * @param {string} text - Texto a repartir en líneas.
+ * @param {number} [maxChars=DEFAULT_TICKET_LINE_CHARS] - Cantidad máxima de puntos por línea.
+ * @returns {string[]} Líneas resultantes.
+ * @throws {TypeError} si `text` no es cadena o `maxChars` no es entero positivo.
  */
 export function splitTicketTextIntoLines(text, maxChars = DEFAULT_TICKET_LINE_CHARS) {
   if (typeof text !== 'string') {
@@ -175,6 +235,9 @@ export function splitTicketTextIntoLines(text, maxChars = DEFAULT_TICKET_LINE_CH
 
   const lines = [];
   let current = '';
+  /**
+   * Cierra la línea acumulada y la agrega al resultado si tiene contenido.
+   */
   const flush = () => {
     if (current.length > 0) {
       lines.push(current);
@@ -182,6 +245,11 @@ export function splitTicketTextIntoLines(text, maxChars = DEFAULT_TICKET_LINE_CH
     }
   };
 
+  /**
+   * Agrega un fragmento a la línea actual, cortando antes si supera el límite.
+   *
+   * @param {string} chunk - Fragmento de texto a incorporar.
+   */
   const appendChunk = (chunk) => {
     const length = codePointLength(chunk);
     if (current.length > 0 && codePointLength(current) + length > maxChars) {

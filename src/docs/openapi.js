@@ -18,6 +18,13 @@ const errorResponse = {
   }
 };
 
+/**
+ * Arma el contenido de una respuesta de error de OpenAPI con el esquema
+ * `ErrorResponse` y un ejemplo con código, mensaje y `details` vacío.
+ * @param {string} code Código de error del ejemplo.
+ * @param {string} message Mensaje legible del ejemplo.
+ * @returns {object} Mapa de contenido `application/json` para Swagger.
+ */
 const errorContent = (code, message) => ({
   'application/json': {
     schema: { $ref: '#/components/schemas/ErrorResponse' },
@@ -73,10 +80,23 @@ const httpResponses = {
   500: { $ref: '#/components/responses/InternalError' }
 };
 
+/**
+ * Selecciona las respuestas reutilizables indicadas y las devuelve como un
+ * objeto indexado por código HTTP, listo para expandir en una operación.
+ * @param {...number} codes Códigos HTTP a incluir.
+ * @returns {object} Referencias `$ref` por código HTTP.
+ */
 function responses(...codes) {
   return Object.fromEntries(codes.map((code) => [code, httpResponses[code]]));
 }
 
+/**
+ * Construye un cuerpo de solicitud JSON obligatorio que referencia un schema
+ * de `components.schemas` y muestra un ejemplo concreto.
+ * @param {string} schemaRef Nombre del schema referenciado.
+ * @param {object} example Ejemplo a mostrar en la documentación.
+ * @returns {object} Definición de `requestBody` de OpenAPI.
+ */
 function jsonBody(schemaRef, example) {
   return {
     required: true,
@@ -89,6 +109,14 @@ function jsonBody(schemaRef, example) {
   };
 }
 
+/**
+ * Igual que `errorContent`, pero permite incluir un arreglo de `details` en el
+ * ejemplo para documentar errores con campos específicos.
+ * @param {string} code Código de error del ejemplo.
+ * @param {string} message Mensaje legible del ejemplo.
+ * @param {object[]} details Detalles por campo del ejemplo.
+ * @returns {object} Mapa de contenido `application/json` para Swagger.
+ */
 const errorContentDetailed = (code, message, details) => ({
   'application/json': {
     schema: { $ref: '#/components/schemas/ErrorResponse' },
@@ -96,6 +124,12 @@ const errorContentDetailed = (code, message, details) => ({
   }
 });
 
+/**
+ * Genera el parámetro de ruta `id` de un catálogo con su descripción y un
+ * ObjectId de ejemplo, para reutilizarlo en distintas operaciones.
+ * @param {string} entity Nombre de la entidad incluido en la descripción.
+ * @returns {object} Definición del parámetro de ruta en OpenAPI.
+ */
 const catalogIdParam = (entity) => ({
   name: 'id',
   in: 'path',
@@ -160,18 +194,23 @@ const productBarcodeNormalizedRule = {
 
 const productBarcodeStoredSchema = {
   type: 'string',
+  nullable: true,
   ...productBarcodeNormalizedRule,
   description:
-    'Valor normalizado y persistido: trim, NFKC y mayúsculas en el servidor. Se devuelve en este formato.',
+    'Valor normalizado y persistido: trim, NFKC y mayúsculas en el servidor. Se devuelve en este formato. ' +
+    'ADR-037: `null` significa que el producto no tiene código; no se genera ningún valor sustituto.',
   example: 'LECHE-001'
 };
 
 const productBarcodeInputSchema = {
   type: 'string',
+  nullable: true,
   description:
-    'Valor recibido del cliente. El servidor aplica trim, NFKC y mayúsculas; el resultado normalizado debe ' +
+    'Opcional. `null` (o omitirlo en el alta) significa "sin código" y se devuelve como `null`. ' +
+    'Si se informa, el servidor aplica trim, NFKC y mayúsculas; el resultado normalizado debe ' +
     'cumplir 1..64 caracteres y ^[A-Z0-9_-]{1,64}$, con el mismo valor que se persiste y se devuelve. ' +
-    'Los ceros iniciales son significativos; " leche-001 " se normaliza a "LECHE-001".',
+    'Los ceros iniciales son significativos; " leche-001 " se normaliza a "LECHE-001". ' +
+    'En PATCH, omitir conserva el código vigente, `null` lo quita y una cadena válida lo agrega o actualiza.',
   'x-normalized': productBarcodeNormalizedRule,
   example: 'leche-001'
 };
@@ -203,7 +242,8 @@ const productBarcodeParam = {
     'Valor recibido en la ruta. Se normaliza con trim, NFKC y mayúsculas antes de buscar coincidencia exacta ' +
     'en activos e inactivos; los ceros iniciales son significativos. El valor normalizado debe cumplir 1..64 ' +
     'caracteres y ^[A-Z0-9_-]{1,64}$ y puede diferir del recibido y del devuelto.',
-  schema: productBarcodeInputSchema
+  // Parámetro de ruta: nunca ausente ni null; exige un código válido.
+  schema: { ...productBarcodeInputSchema, nullable: false }
 };
 
 const productCategoryFilterParam = {
@@ -265,6 +305,25 @@ const productListParams = [
 ];
 
 const productSearchParams = [...productListParams, productSearchParam];
+
+const productBarcodeSearchParam = {
+  name: 'barcode',
+  in: 'query',
+  required: true,
+  description:
+    'Obligatorio solo en /search/barcode. Se normaliza con trim, NFKC y mayúsculas y debe cumplir ' +
+    '1..64 caracteres ^[A-Z0-9_-]{1,64}$. Coincidencia parcial por prefijo anclado sobre ' +
+    'barcodeNormalized; los ceros iniciales son significativos.',
+  schema: {
+    type: 'string',
+    minLength: 1,
+    maxLength: 64,
+    pattern: '^[A-Z0-9_-]{1,64}$',
+    example: 'AB-1'
+  }
+};
+
+const productBarcodeSearchParams = [...productListParams, productBarcodeSearchParam];
 const inventoryProductIdQueryParam = {
   name: 'productId',
   in: 'query',
@@ -379,6 +438,18 @@ const productExamples = {
       salePriceCents: 1500
     }
   },
+  withoutBarcode: {
+    summary: 'Alta sin código de barras (barcode null)',
+    value: {
+      name: 'Banana',
+      description: 'Por kilo',
+      barcode: null,
+      minStock: 1,
+      categoryId: '507f1f77bcf86cd799439021',
+      pricingMode: 'MANUAL',
+      salePriceCents: 900
+    }
+  },
   commercialPatch: {
     summary: 'PATCH comercial con expectedVersion',
     value: {
@@ -386,6 +457,10 @@ const productExamples = {
       name: 'Leche entera completa',
       minStock: 3
     }
+  },
+  removeBarcodePatch: {
+    summary: 'PATCH que quita el código de barras',
+    value: { expectedVersion: 1, barcode: null }
   },
   statusPatch: {
     summary: 'PATCH de estado con expectedVersion',
@@ -441,7 +516,8 @@ const productValidationContent = {
 
 const productCreateExamples = {
   calculated: productExamples.calculated,
-  manual: productExamples.manual
+  manual: productExamples.manual,
+  withoutBarcode: productExamples.withoutBarcode
 };
 
 const productListExamples = {
@@ -487,6 +563,28 @@ const productResponseExamples = {
       costPriceCents: 800,
       profitPercentage: null,
       salePriceCents: 1500,
+      isActive: true,
+      version: 1,
+      createdAt: '2026-11-21T12:00:00.000Z',
+      updatedAt: '2026-11-21T12:00:00.000Z'
+    }
+  },
+  withoutBarcode: {
+    summary: 'Producto sin código de barras',
+    value: {
+      id: '507f1f77bcf86cd799439013',
+      name: 'Banana',
+      description: 'Por kilo',
+      stock: 0,
+      minStock: 1,
+      barcode: null,
+      categoryId: '507f1f77bcf86cd799439021',
+      suppliers: [],
+      primarySupplier: null,
+      pricingMode: 'MANUAL',
+      costPriceCents: null,
+      profitPercentage: null,
+      salePriceCents: 900,
       isActive: true,
       version: 1,
       createdAt: '2026-11-21T12:00:00.000Z',
@@ -646,14 +744,14 @@ const productResponseBaseRequired = [
 const productCreateCalculatedSchema = {
   type: 'object',
   additionalProperties: false,
-  required: ['name', 'barcode', 'categoryId', 'pricingMode', 'costPriceCents', 'profitPercentage'],
+  required: ['name', 'categoryId', 'pricingMode', 'costPriceCents', 'profitPercentage'],
   properties: { ...productBaseCreateProperties, ...productCalculatedInputPricingFields }
 };
 
 const productCreateManualSchema = {
   type: 'object',
   additionalProperties: false,
-  required: ['name', 'barcode', 'categoryId', 'pricingMode', 'salePriceCents'],
+  required: ['name', 'categoryId', 'pricingMode', 'salePriceCents'],
   properties: { ...productBaseCreateProperties, ...productManualPricingFields }
 };
 
@@ -738,11 +836,24 @@ const productConflictContent = {
   }
 };
 
+/**
+ * Crea una respuesta 200 con descripción libre y un schema referenciado para
+ * las operaciones de catálogos.
+ * @param {string} schemaRef Nombre del schema devuelto.
+ * @param {string} description Texto que explica la respuesta.
+ * @returns {object} Definición de respuesta de OpenAPI.
+ */
 const catalogOk = (schemaRef, description) => ({
   description,
   content: { 'application/json': { schema: { $ref: `#/components/schemas/${schemaRef}` } } }
 });
 
+/**
+ * Crea una respuesta 200 de listado paginado de productos, con el schema
+ * `ProductList` y ejemplos predefinidos de página vacía.
+ * @param {string} description Texto que explica la respuesta.
+ * @returns {object} Definición de respuesta de OpenAPI.
+ */
 const productListOk = (description) => ({
   description,
   content: {
@@ -753,6 +864,12 @@ const productListOk = (description) => ({
   }
 });
 
+/**
+ * Crea una respuesta 200 de un único producto, con el schema `Product` y
+ * ejemplos de las modalidades calculada, manual y sin código de barras.
+ * @param {string} description Texto que explica la respuesta.
+ * @returns {object} Definición de respuesta de OpenAPI.
+ */
 const productOk = (description) => ({
   description,
   content: {
@@ -793,7 +910,7 @@ const salePreviewResponseExample = {
     {
       productId: '507f1f77bcf86cd799439012',
       name: 'Pan fresco',
-      barcode: 'PAN-001',
+      barcode: null,
       quantity: 5,
       unitPriceCents: 500,
       subtotalCents: 2500,
@@ -859,7 +976,7 @@ const saleConfirmResponseExample = {
     {
       productId: '507f1f77bcf86cd799439012',
       name: 'Pan fresco',
-      barcode: 'PAN-001',
+      barcode: null,
       quantity: 5,
       unitPriceCents: 500,
       subtotalCents: 2500
@@ -931,6 +1048,12 @@ const saleListingValidationContent = errorContentDetailed(
   'VALIDATION_ERROR',
   'Parámetros de paginación inválidos',
   [{ field: 'limit', message: 'Debe ser un entero positivo hasta 100 y seguro' }]
+);
+
+const sellerDashboardValidationContent = errorContentDetailed(
+  'VALIDATION_ERROR',
+  'Parámetro no admitido',
+  [{ field: 'sellerId', message: 'Parámetro no admitido' }]
 );
 
 const saleCancellationValidationContent = errorContentDetailed('VALIDATION_ERROR', 'Datos inválidos', [
@@ -1549,9 +1672,10 @@ export const openApiSpec = {
         tags: ['Productos'],
         summary: 'Crear producto',
         description:
-          'Requiere CSRF y rol `admin` o `seller`. `name`, `barcode` y `categoryId` son obligatorios. ' +
+          'Requiere CSRF y rol `admin` o `seller`. `name` y `categoryId` son obligatorios; `barcode` es opcional. ' +
           'En `CALCULATED` el servidor calcula `salePriceCents`; en `MANUAL` el cliente lo fija. ' +
-          'El barcode se normaliza con trim, NFKC y mayúsculas; no se valida EAN/UPC. ' +
+          'Si se informa, el barcode se normaliza con trim, NFKC y mayúsculas; no se valida EAN/UPC. ' +
+          'Ausencia o `null` se almacenan y devuelven como `null`, sin generar códigos ficticios. ' +
           'No existe baja física: las referencias históricas se conservan.',
         operationId: 'createProduct',
         security: sessionAndCsrfSecurity,
@@ -1620,6 +1744,30 @@ export const openApiSpec = {
           400: {
             description: 'Búsqueda o filtros inválidos (400 VALIDATION_ERROR)',
             content: productValidationContent
+          }
+        }
+      }
+    },
+    '/api/products/search/barcode': {
+      get: {
+        tags: ['Productos'],
+        summary: 'Buscar productos por prefijo de barcode',
+        description:
+          'Ruta estática registrada antes de `/barcode/:code` y `/:id`. Coincidencia parcial por ' +
+          'prefijo anclado sobre la clave derivada normalizada, con metacaracteres escapados. ' +
+          'Acepta los mismos filtros y paginación que el listado; incluye activos e inactivos por omisión. ' +
+          'No modifica `/api/products/search` (solo nombre) ni `/api/products/barcode/{code}` (exacto).',
+        operationId: 'searchProductsByBarcode',
+        security: sessionSecurity,
+        parameters: productBarcodeSearchParams,
+        responses: {
+          ...responses(200, 400, 401, 403, 429, 500),
+          200: productListOk('Página de resultados por prefijo de barcode'),
+          400: {
+            description: 'Búsqueda o filtros inválidos (400 VALIDATION_ERROR)',
+            content: errorContentDetailed('VALIDATION_ERROR', 'Datos de entrada inválidos', [
+              { field: 'barcode', message: 'El barcode debe tener 1..64 caracteres A-Z, 0-9, guion o guion bajo' }
+            ])
           }
         }
       }
@@ -1763,9 +1911,9 @@ export const openApiSpec = {
         summary: 'Listar ventas de forma paginada y de solo lectura',
         description:
           'Requiere sesión válida de admin o seller. No exige CSRF porque es una lectura. ' +
-          'El listado general incluye todas las ventas: un seller puede verlas, sin que ello amplíe sus ' +
-          'permisos sobre `GET /api/sales/{id}`, el ticket ni la cancelación, que siguen limitados ' +
-          'a las ventas propias del seller. Solo admite `page` (default 1) y `limit` (default 20, ' +
+          'ADR-038: el listado general de un admin incluye todas las ventas; un seller consulta solo sus ' +
+          'ventas propias, con `total` acotado a su historial. Esta restricción no amplía sus permisos ' +
+          'sobre `GET /api/sales/{id}`, el ticket ni la cancelación. Solo admite `page` (default 1) y `limit` (default 20, ' +
           'máximo 100); cualquier otro parámetro se rechaza. Orden `createdAt DESC, _id DESC`. ' +
           'Envelope `{ items, page, limit, total, totalPages }` con proyección pública: nunca aparecen ' +
           '`confirmation`, revisiones técnicas, tokens ni claves de idempotencia. No escribe ventas, ' +
@@ -1876,6 +2024,36 @@ export const openApiSpec = {
           },
           429: { $ref: '#/components/responses/RateLimited' },
           500: { $ref: '#/components/responses/InternalError' }
+        }
+      }
+    },
+    '/api/sales/mine': {
+      get: {
+        tags: ['Ventas'],
+        summary: 'Resumen individual del seller autenticado',
+        description:
+          'ADR-038: operación de solo lectura reservada al rol `seller`; un admin recibe 403. ' +
+          'Sin CSRF y sin parámetros de consulta: la identidad del vendedor se toma de la sesión, ' +
+          'por lo que `sellerId`, `from`, `to`, `status`, `page`, `limit` y cualquier otro nombre ' +
+          'se rechazan con 400 VALIDATION_ERROR. `summary` cuenta y suma `totalCents` de las ventas ' +
+          'confirmadas del día actual en `America/Argentina/Buenos_Aires`; `items` son las últimas ' +
+          'cinco ventas propias de cualquier día, ordenadas `createdAt DESC, _id DESC`, con la misma ' +
+          'proyección pública del detalle. Las canceladas se listan con su auditoría pero no cuentan ' +
+          'en el resumen. Sin ventas, el resumen es cero y `items` está vacío.',
+        operationId: 'getMySalesDashboard',
+        security: sessionSecurity,
+        responses: {
+          ...responses(200, 400, 401, 403, 429, 500),
+          200: {
+            description: 'Resumen diario y últimas cinco ventas del seller',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/SellerDashboardResponse' } }
+            }
+          },
+          400: {
+            description: 'Parámetro de consulta no admitido (400 VALIDATION_ERROR)',
+            content: sellerDashboardValidationContent
+          }
         }
       }
     },
@@ -2501,11 +2679,18 @@ export const openApiSpec = {
                       barcode: 'LECHE-1L',
                       unitsSold: 8,
                       grossLineAmountCents: 92000
+                    },
+                    {
+                      productId: '507f1f77bcf86cd799439013',
+                      name: 'Banana',
+                      barcode: null,
+                      unitsSold: 5,
+                      grossLineAmountCents: 4500
                     }
                   ],
                   page: 1,
                   limit: 10,
-                  total: 2,
+                  total: 3,
                   totalPages: 1
                 }
               }
@@ -2517,21 +2702,24 @@ export const openApiSpec = {
     '/api/reports/low-stock': {
       get: {
         tags: ['Reportes'],
-        summary: 'Productos activos con stock, mínimo, faltante y pendiente de recibir',
+        summary: 'Productos activos con stock en o por debajo del mínimo, faltante y pendiente de recibir',
         description:
           'Solo admin; requiere la cookie `minimarket_session` vigente, usuario activo y sesión no revocada. ' +
           'GET no exige CSRF. Acepta únicamente `page` (default 1) y `limit` (default 20, máximo 100); ' +
           'parámetros desconocidos, repetidos, cero, negativos, decimales, exponenciales o enteros no seguros ' +
-          'responden `400 VALIDATION_ERROR`. Incluye **todos** los productos activos, también los que tienen ' +
-          '`shortage = 0`; `isActive` es el único filtro de catálogo y no se aceptan filtros de categoría, ' +
-          'proveedor, fecha ni estado. `shortage = max(0, minStock - stock)` admite stock negativo sin acotarlo ' +
-          'y nunca corrige ni suma existencias. `pendingInOrder = sum(max(0, ordered - received))` se calcula ' +
-          'solo sobre pedidos `status: pending`, suma varios pedidos del mismo producto y excluye `draft`, ' +
+          'responden `400 VALIDATION_ERROR`. Incluye **solo** productos activos con `stock <= minStock`: se ' +
+          'admiten stock negativo, cero e igual al mínimo, y se excluyen los productos con stock superior al ' +
+          'mínimo y los inactivos. No se aceptan filtros de categoría, proveedor, fecha ni estado. El filtro se ' +
+          'aplica antes de ordenar, calcular `total`/`totalPages` y paginar, de modo que ambos contadores cubren ' +
+          'únicamente el conjunto filtrado. `shortage = max(0, minStock - stock)` admite stock negativo sin ' +
+          'acotarlo y nunca corrige ni suma existencias. `pendingInOrder = sum(max(0, ordered - received))` se ' +
+          'calcula solo sobre pedidos `status: pending`, suma varios pedidos del mismo producto y excluye `draft`, ' +
           '`received` y `cancelled`; es un campo independiente que no se suma al stock ni se descuenta del ' +
-          'faltante. Orden determinista `shortage DESC`, `stock ASC`, `productId ASC`; `total` cuenta todos los ' +
-          'productos activos con ese filtro y no depende de la página. Las dos colecciones se leen por separado ' +
-          'sin fotografía transaccional. Ante datos internos inválidos o fallos de lectura responde `500 INTERNAL_ERROR` ' +
-          'sin detalles de MongoDB; sobre ADR-008, sin respuestas de entidad no procesable y sin escrituras.',
+          'faltante. Orden determinista `shortage DESC`, `stock ASC`, `productId ASC`; `total` cuenta los ' +
+          'productos activos que cumplen `stock <= minStock` y no depende de la página. Las dos colecciones se ' +
+          'leen por separado sin fotografía transaccional. Ante datos internos inválidos o fallos de lectura ' +
+          'responde `500 INTERNAL_ERROR` sin detalles de MongoDB; sobre ADR-008, sin respuestas de entidad no ' +
+          'procesable y sin escrituras.',
         operationId: 'getLowStockReport',
         security: [{ sessionCookie: [] }],
         parameters: [
@@ -2553,7 +2741,8 @@ export const openApiSpec = {
         responses: {
           ...responses(200, 400, 401, 403, 429, 500),
           200: {
-            description: 'Productos activos paginados con faltante y pendiente separados',
+            description:
+              'Productos activos con stock <= mínimo, paginados, con faltante y pendiente separados',
             content: {
               'application/json': {
                 schema: { $ref: '#/components/schemas/LowStockReportResponse' },
@@ -2570,9 +2759,18 @@ export const openApiSpec = {
                     },
                     {
                       productId: '507f1f77bcf86cd799439012',
-                      name: 'Leche entera 1 L',
-                      barcode: 'LECHE-1L',
-                      stock: 12,
+                      name: 'Banana',
+                      barcode: null,
+                      stock: 1,
+                      minStock: 2,
+                      shortage: 1,
+                      pendingInOrder: 0
+                    },
+                    {
+                      productId: '507f1f77bcf86cd799439013',
+                      name: 'Aceite de girasol 1 L',
+                      barcode: 'ACEITE-1L',
+                      stock: 10,
                       minStock: 10,
                       shortage: 0,
                       pendingInOrder: 0
@@ -2580,7 +2778,7 @@ export const openApiSpec = {
                   ],
                   page: 1,
                   limit: 20,
-                  total: 2,
+                  total: 3,
                   totalPages: 1
                 }
               }
@@ -2756,7 +2954,7 @@ export const openApiSpec = {
         properties: {
           productId: productObjectIdSchema,
           name: { type: 'string' },
-          barcode: { type: 'string' },
+          barcode: { type: 'string', nullable: true, description: 'null para productos sin código (ADR-037)' },
           quantity: { type: 'integer', minimum: 1, maximum: 999999999 },
           unitPriceCents: productMoneySchema,
           subtotalCents: productMoneySchema,
@@ -2832,7 +3030,7 @@ export const openApiSpec = {
         properties: {
           productId: productObjectIdSchema,
           name: { type: 'string' },
-          barcode: { type: 'string' },
+          barcode: { type: 'string', nullable: true, description: 'null en el snapshot de productos sin código' },
           quantity: { type: 'integer', minimum: 1, maximum: 999999999 },
           unitPriceCents: productMoneySchema,
           subtotalCents: productMoneySchema
@@ -2969,6 +3167,37 @@ export const openApiSpec = {
           limit: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
           total: { type: 'integer', minimum: 0 },
           totalPages: { type: 'integer', minimum: 0 }
+        }
+      },
+      SellerDashboardSummary: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['salesCount', 'revenueCents', 'from', 'to', 'timezone'],
+        description:
+          'Resumen del día del negocio en centavos enteros. `from` es inclusivo y `to` exclusivo; ' +
+          'ambos se calculan en el servidor para `America/Argentina/Buenos_Aires`.',
+        properties: {
+          salesCount: { type: 'integer', minimum: 0 },
+          revenueCents: { type: 'integer', minimum: 0 },
+          from: { type: 'string', format: 'date-time' },
+          to: { type: 'string', format: 'date-time' },
+          timezone: { type: 'string', enum: ['America/Argentina/Buenos_Aires'] }
+        }
+      },
+      SellerDashboardResponse: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['summary', 'items'],
+        description:
+          'Envelope de `GET /api/sales/mine`. Usa la misma proyección pública que el detalle, ' +
+          'sin campos técnicos ni filtros enviados por el cliente.',
+        properties: {
+          summary: { $ref: '#/components/schemas/SellerDashboardSummary' },
+          items: {
+            type: 'array',
+            maxItems: 5,
+            items: { $ref: '#/components/schemas/SaleDetailResponse' }
+          }
         }
       },
       SaleDetailResponse: {
@@ -3481,7 +3710,7 @@ export const openApiSpec = {
         properties: {
           productId: productObjectIdSchema,
           name: { type: 'string' },
-          barcode: { type: 'string' },
+          barcode: { type: 'string', nullable: true, description: 'null para productos sin código (ADR-037)' },
           stock: { type: 'integer', description: 'Saldo vigente del catálogo; admite valores negativos.' },
           minStock: { type: 'integer', minimum: 0, maximum: 999999999 },
           faltante: {
@@ -3582,8 +3811,11 @@ export const openApiSpec = {
           },
           barcode: {
             type: 'string',
+            nullable: true,
             minLength: 1,
-            description: 'Código conservado en el snapshot histórico de la venta más reciente del conjunto'
+            description:
+              'Código conservado en el snapshot histórico de la venta más reciente del conjunto; ' +
+              '`null` cuando el producto no tenía código'
           },
           unitsSold: {
             type: 'integer',
@@ -3620,7 +3852,12 @@ export const openApiSpec = {
             description: 'Identificador del producto activo del catálogo actual'
           },
           name: { type: 'string', minLength: 1, description: 'Nombre público del producto activo' },
-          barcode: { type: 'string', minLength: 1, description: 'Código único público del producto' },
+          barcode: {
+            type: 'string',
+            nullable: true,
+            minLength: 1,
+            description: 'Código único público del producto; `null` cuando no tiene código'
+          },
           stock: {
             type: 'integer',
             description: 'Stock real entero seguro; admite valores negativos y no se corrige'
@@ -3646,7 +3883,11 @@ export const openApiSpec = {
           items: { type: 'array', items: { $ref: '#/components/schemas/LowStockProduct' } },
           page: { type: 'integer', minimum: 1, default: 1 },
           limit: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
-          total: { type: 'integer', minimum: 0, description: 'Cantidad de productos activos con el filtro aplicado' },
+          total: {
+            type: 'integer',
+            minimum: 0,
+            description: 'Cantidad de productos activos con stock <= minStock, antes de paginar'
+          },
           totalPages: { type: 'integer', minimum: 0 }
         }
       }

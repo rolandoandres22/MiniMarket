@@ -40,12 +40,33 @@ const BSON = mongoose.mongo?.BSON;
 const RECEIPT_READ_MAX_ATTEMPTS = 20;
 const RECEIPT_READ_DELAY_MS = 50;
 
+/**
+ * Espera el tiempo indicado antes de resolver; se usa para espaciar las
+ * relecturas de idempotencia cuando una recepción aún no se ha confirmado.
+ *
+ * @param {number} ms - Milisegundos a esperar.
+ * @returns {Promise<void>} Promesa que se resuelve sin valor tras la espera.
+ */
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * Construye el error interno (500) usado cuando el estado persistido del pedido
+ * no cumple las expectativas del servicio.
+ *
+ * @param {string} message - Detalle del dato inconsistente.
+ * @returns {HttpError} Error `INTERNAL_ERROR` listo para lanzarse.
+ */
 function internalInvalid(message) {
   return new HttpError(500, 'INTERNAL_ERROR', message);
 }
 
+/**
+ * Lee un campo de un documento Mongoose o de un objeto plano ya convertido.
+ *
+ * @param {object} document - Documento o resultado `lean` del que se toma el dato.
+ * @param {string} field - Nombre del campo solicitado.
+ * @returns {*} Valor del campo, o `undefined` si no está presente.
+ */
 function read(document, field) {
   if (document && typeof document.get === 'function') {
     return document.get(field);
@@ -53,6 +74,12 @@ function read(document, field) {
   return document?.[field];
 }
 
+/**
+ * Convierte un documento Mongoose en objeto plano, sin alterar otros valores.
+ *
+ * @param {*} value - Documento o valor cualquiera.
+ * @returns {*} Resultado de `toObject()`, o el valor original si no es documento.
+ */
 function plainOf(value) {
   if (value && typeof value.toObject === 'function') {
     return value.toObject();
@@ -60,16 +87,37 @@ function plainOf(value) {
   return value;
 }
 
+/**
+ * Representa un identificador como cadena, preservando ausencia como `null`.
+ *
+ * @param {*} value - Identificador a convertir.
+ * @returns {string|null} Cadena del identificador, o `null` si era nulo o indefinido.
+ */
 function stringId(value) {
   if (value === null || value === undefined) return null;
   return String(value);
 }
 
+/**
+ * Da una clave en minúsculas para comparar identificadores sin depender de su
+ * representación (ObjectId, cadena o documento).
+ *
+ * @param {*} value - Identificador a normalizar.
+ * @returns {string|null} Clave en minúsculas, o `null` si no hay identificador.
+ */
 function keyOf(value) {
   const id = stringId(value);
   return id === null ? null : id.toLowerCase();
 }
 
+/**
+ * Verifica que una cantidad interna sea un entero seguro antes de usarla.
+ *
+ * @param {*} value - Cantidad leída del pedido o del catálogo.
+ * @param {string} field - Nombre del campo, usado en el mensaje de error.
+ * @returns {number} El mismo valor ya validado.
+ * @throws {HttpError} 500 si el valor no es un entero seguro.
+ */
 function integer(value, field) {
   if (!Number.isSafeInteger(value)) {
     throw internalInvalid(`Dato interno inválido: ${field}`);
@@ -77,6 +125,13 @@ function integer(value, field) {
   return value;
 }
 
+/**
+ * Asocia una consulta Mongoose a la sesión de la transacción, si hay sesión.
+ *
+ * @param {*} query - Consulta o documento que puede exponer `session()`.
+ * @param {*} session - Sesión de MongoDB, o `undefined` fuera de transacción.
+ * @returns {*} La misma consulta, ya ligada a la sesión cuando corresponde.
+ */
 function applySession(query, session) {
   if (session && typeof query?.session === 'function') {
     query.session(session);
@@ -84,6 +139,13 @@ function applySession(query, session) {
   return query;
 }
 
+/**
+ * Reúne en un conjunto las claves de proveedores asociados a un producto.
+ *
+ * @param {object} product - Producto del catálogo leído dentro de la transacción.
+ * @returns {Set<string>} Claves en minúsculas de sus proveedores asociados.
+ * @throws {HttpError} 500 si la asociación no es un arreglo.
+ */
 function associatedSupplierKeys(product) {
   const raw = read(product, 'suppliers') ?? [];
   if (!Array.isArray(raw)) {
@@ -92,6 +154,14 @@ function associatedSupplierKeys(product) {
   return new Set(raw.map(keyOf).filter(Boolean));
 }
 
+/**
+ * Genera avisos cuando el proveedor elegido difiere del principal declarado o
+ * cuando algún producto no tiene proveedor principal.
+ *
+ * @param {Array} products - Productos seleccionados para el pedido.
+ * @param {*} chosenSupplierId - Proveedor elegido manualmente.
+ * @returns {string[]} Avisos únicos, en el orden en que aparecieron.
+ */
 function warningsForSelection(products, chosenSupplierId) {
   const warnings = new Set();
   const chosenKey = keyOf(chosenSupplierId);
@@ -110,7 +180,18 @@ function warningsForSelection(products, chosenSupplierId) {
   return [...warnings];
 }
 
-/** DTO público: `pending` es derivado y los campos técnicos no se exponen. */
+/**
+ * DTO público: `pending` es derivado y los campos técnicos no se exponen.
+ * Convierte el pedido a objeto plano, calcula lo que falta recibir por ítem,
+ * quita los identificadores internos de recepciones y renglones y agrega los
+ * avisos solo cuando los hay.
+ *
+ * @param {object} order - Pedido persistido, como documento o resultado `lean`.
+ * @param {object} [options] - Opciones de presentación.
+ * @param {string[]} [options.warnings] - Avisos a incluir en el DTO.
+ * @returns {object} Pedido listo para la respuesta HTTP, con `id` y `pending` derivados.
+ * @throws {HttpError} 500 si el pedido no es un objeto o una cantidad interna es inválida.
+ */
 export function toPurchaseOrderDto(order, { warnings = [] } = {}) {
   const source = plainOf(order);
   if (!source || typeof source !== 'object') {
@@ -160,7 +241,22 @@ export function toPurchaseOrderDto(order, { warnings = [] } = {}) {
   return dto;
 }
 
+/**
+ * Compara dos listas de ítems por producto y cantidad, sin importar el orden
+ * en que vinieron ni si la cantidad se llama `quantity` u `ordered`.
+ *
+ * @param {Array} leftItems - Ítems actuales del pedido.
+ * @param {Array} rightItems - Ítems propuestos en la edición.
+ * @returns {boolean} `true` si ambas listas describen la misma composición.
+ */
 function sameComposition(leftItems, rightItems) {
+  /**
+   * Proyecta cada ítem a una clave de producto y una cantidad, ordenadas por
+   * producto, para poder compararlas como JSON.
+   *
+   * @param {Array} items - Ítems a normalizar.
+   * @returns {Array<{productId: string|null, quantity: number}>} Lista ordenada y comparable.
+   */
   const normalize = (items) => items
     .map((item) => ({
       productId: keyOf(item.productId),
@@ -173,6 +269,13 @@ function sameComposition(leftItems, rightItems) {
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
+/**
+ * Reconoce el error de índice único de MongoDB correspondiente a la clave de
+ * idempotencia compuesta por `scope` y `key`.
+ *
+ * @param {*} error - Error devuelto por la escritura del registro.
+ * @returns {boolean} `true` si el error indica que la clave ya existe.
+ */
 function isIdempotencyDuplicateKeyError(error) {
   if (!error || error.code !== 11000) return false;
   const keyPattern = error.keyPattern ?? {};
@@ -187,6 +290,12 @@ function isIdempotencyDuplicateKeyError(error) {
   );
 }
 
+/**
+ * Detecta el etiquetado de MongoDB que deja dudas sobre si el commit se aplicó.
+ *
+ * @param {*} error - Error producido al confirmar la transacción.
+ * @returns {boolean} `true` si el error trae la etiqueta `UnknownTransactionCommitResult`.
+ */
 function hasUnknownCommitResult(error) {
   if (!error) return false;
   const labels = Array.isArray(error.errorLabels) ? error.errorLabels : [];
@@ -201,6 +310,11 @@ function hasUnknownCommitResult(error) {
  * Huella v1 de recepciones (ADR-003). El orden de propiedades lo resuelve
  * `canonicalizeJsonValue`; el orden de líneas se fija aquí por `productId` para
  * que el orden del JSON recibido no altere la huella.
+ *
+ * @param {object} [options] - Datos de la recepción a identificar.
+ * @param {*} options.orderId - Pedido al que pertenece la recepción.
+ * @param {object} options.dto - Cuerpo validado, con `items` y `note` opcional.
+ * @returns {{fingerprintVersion: string, canonicalRequest: string, requestFingerprint: string}} Versión, representación canónica y hash SHA-256 de la recepción.
  */
 export function buildPurchaseOrderReceiptFingerprint({ orderId, dto } = {}) {
   const items = dto.items
@@ -223,6 +337,10 @@ export function buildPurchaseOrderReceiptFingerprint({ orderId, dto } = {}) {
 /**
  * P6: resultado del cierre calculado por producto. Un excedente nunca compensa
  * el faltante de otro producto; `none` exige cero unidades recibidas en todos.
+ *
+ * @param {Array} items - Ítems del pedido con `ordered` y `received`.
+ * @returns {'none'|'complete'|'short'} `none` sin recepciones, `complete` si todo se recibió y `short` en caso contrario.
+ * @throws {HttpError} 500 si la lista está vacía o alguna cantidad es inválida.
  */
 export function computeClosureOutcome(items) {
   if (!Array.isArray(items) || items.length === 0) {
@@ -247,6 +365,9 @@ export function computeClosureOutcome(items) {
  * `receiptSchema` no declara `_id: false`, por lo que `$push` agrega un ObjectId.
  * Todo ObjectId ocupa 12 bytes en BSON, así que la proyección manual con un
  * `_id` mide lo mismo que la instancia casteada sin depender del modelo inyectado.
+ *
+ * @param {object} receipt - Recepción que se proyecta como la persistirá Mongoose.
+ * @returns {object} Copia de la recepción con un ObjectId simulado en `_id`.
  */
 function projectReceiptForSize(receipt) {
   return { _id: new Types.ObjectId(), ...receipt };
@@ -258,6 +379,12 @@ function projectReceiptForSize(receipt) {
  * medición confiable no está disponible, falla o devuelve un valor inválido, se
  * rechaza con error interno controlado: JSON.stringify NO es un respaldo seguro
  * porque puede subestimar la representación BSON persistida.
+ *
+ * @param {object} order - Pedido actual, con su historial de recepciones.
+ * @param {object} receipt - Recepción nueva que se quiere medir.
+ * @param {*} [bson] - Implementación BSON que expone `calculateObjectSize`.
+ * @returns {number} Tamaño estimado en bytes del pedido tras agregar la recepción.
+ * @throws {HttpError} 500 si no se puede medir o la medición no es un entero válido.
  */
 export function estimateReceiptDocumentBytes(order, receipt, bson = BSON) {
   const source = plainOf(order);
@@ -282,6 +409,24 @@ export function estimateReceiptDocumentBytes(order, receipt, bson = BSON) {
   return bytes;
 }
 
+/**
+ * Arma el servicio de pedidos con los modelos y servicios inyectados. Exige
+ * los modelos indispensables y la conexión para poder abrir transacciones; el
+ * registro de idempotencia, el servicio de inventario y BSON son opcionales
+ * hasta que se usan las operaciones que los necesitan.
+ *
+ * @param {object} options - Dependencias del servicio.
+ * @param {*} options.PurchaseOrderModel - Modelo de pedidos.
+ * @param {*} options.SupplierModel - Modelo de proveedores.
+ * @param {*} options.ProductModel - Modelo de productos.
+ * @param {*} options.CounterModel - Modelo del contador de numeración.
+ * @param {*} [options.IdempotencyRecordModel] - Modelo de claves de idempotencia.
+ * @param {*} [options.inventoryService] - Servicio propietario del stock.
+ * @param {*} options.connection - Conexión de Mongoose para las transacciones.
+ * @param {*} [options.bson] - Implementación BSON usada para medir recepciones.
+ * @returns {{create: Function, confirm: Function, list: Function, getById: Function, update: Function, receive: Function, close: Function, cancel: Function}} Servicio listo para usar.
+ * @throws {TypeError} si faltan modelos o la conexión.
+ */
 export function createPurchaseOrderService({
   PurchaseOrderModel,
   SupplierModel,
@@ -299,9 +444,26 @@ export function createPurchaseOrderService({
   /**
    * Relectura obligatoria dentro de la sesión de la transacción. En creación
    * y edición de draft los datos inválidos son 400; al confirmar, cualquiera
-   * cambio vigente desde el borrador es un conflicto 409.
+   * cambio vigente desde el borrador es un conflicto 409. Verifica proveedor
+   * activo, productos activos y su asociación con el proveedor elegido.
+   *
+   * @param {object} [options] - Datos a verificar contra el catálogo vigente.
+   * @param {*} options.supplierId - Proveedor elegido para el pedido.
+   * @param {Array} options.items - Ítems con sus `productId`.
+   * @param {*} [options.session] - Sesión de la transacción.
+   * @param {boolean} [options.conflictOnInactive=false] - Convierte los problemas en 409 al confirmar.
+   * @returns {Promise<{supplier: *, products: Array, warnings: string[]}>} Catálogo leído y avisos de selección.
+   * @throws {HttpError} 404 si proveedor o producto no existen; 400 o 409 según la etapa si están inactivos o desasociados.
    */
   async function assertCatalog({ supplierId, items, session, conflictOnInactive = false } = {}) {
+    /**
+     * Informa un problema del catálogo como conflicto al confirmar y como error
+     * de validación de campo mientras se crea o edita el pedido.
+     *
+     * @param {string} message - Motivo del problema detectado.
+     * @param {string} field - Campo al que se asocia el error de validación.
+     * @returns {HttpError} Error 409 o 400, según la etapa.
+     */
     const catalogIssue = (message, field) => (conflictOnInactive
       ? conflict(message)
       : validationError([fieldError(field, message)]));
@@ -348,6 +510,10 @@ export function createPurchaseOrderService({
   /**
    * Unión determinista de productos originales y nuevos. `Map` conserva el
    * primer identificador válido por clave y evita duplicar la guarda.
+   *
+   * @param {Array} items - Ítems de los que se extraen los productos.
+   * @returns {string[]} Identificadores únicos, ordenados por su clave en minúsculas.
+   * @throws {HttpError} 500 si algún ítem no tiene `productId`.
    */
   function productIdsFrom(items) {
     const byKey = new Map();
@@ -363,6 +529,15 @@ export function createPurchaseOrderService({
       .map(([, productId]) => productId);
   }
 
+  /**
+   * Comprueba dentro de la transacción que todos los productos siguen activos
+   * y existen, para no proteger un pedido con referencias caídas.
+   *
+   * @param {string[]} productIds - Productos que deben seguir en el catálogo.
+   * @param {*} session - Sesión de la transacción.
+   * @returns {Promise<void>} Sin valor: solo valida.
+   * @throws {HttpError} 500 si no hay productos; 404 si falta uno; 409 si está inactivo.
+   */
   async function assertActiveProducts(productIds, session) {
     if (productIds.length === 0) {
       throw internalInvalid('El pedido no tiene productos');
@@ -390,6 +565,10 @@ export function createPurchaseOrderService({
    * P6/Decisión B: cancelación solo con historial vacío. Se comprueban por
    * separado los acumulados `items[].received` y `receipts[]`; una discrepancia
    * interna se rechaza de forma segura, nunca se interpreta como cancelación.
+   *
+   * @param {object} order - Pedido que se pretende cancelar.
+   * @returns {void} Sin valor: solo valida que no haya recepciones.
+   * @throws {HttpError} 500 si el historial es inconsistente; 409 si ya hay unidades recibidas o recepciones.
    */
   function assertCleanForCancellation(order) {
     const receipts = read(order, 'receipts') ?? [];
@@ -426,11 +605,37 @@ export function createPurchaseOrderService({
     }
   }
 
+  /**
+   * Prepara la consulta del registro de idempotencia de una recepción, ligada
+   * a la sesión indicada cuando se lee dentro de una transacción.
+   *
+   * @param {string} scope - Ámbito de la clave, que incluye al usuario.
+   * @param {string} key - Valor de la `Idempotency-Key`.
+   * @param {*} session - Sesión de la transacción, o `undefined`.
+   * @returns {*} Consulta Mongoose pendiente de ejecución.
+   */
   function readReceiptRecord(scope, key, session) {
     const query = applySession(IdempotencyRecordModel.findOne({ scope, key }), session);
     return query;
   }
 
+  // IMPORTANTE: la clave única por (scope, key) decide quién ejecuta la
+  // recepción y el fingerprint evita reutilizarla con otra carga. Así un
+  // reintento no duplica stock ni movimientos de una operación ya aplicada.
+  /**
+   * Reserva la clave de idempotencia de una recepción dentro de la transacción;
+   * si otra operación ya la tomó, señala el conflicto para que se recupere el
+   * resultado original en lugar de ejecutar la recepción otra vez.
+   *
+   * @param {object} options - Datos del reclamo.
+   * @param {string} options.scope - Ámbito de la clave, que incluye al usuario.
+   * @param {string} options.key - Valor de la `Idempotency-Key`.
+   * @param {string} options.requestFingerprint - Huella de la carga recibida.
+   * @param {string} options.fingerprintVersion - Versión del algoritmo de huella.
+   * @param {*} options.session - Sesión de la transacción.
+   * @returns {Promise<void>} Sin valor: la reserva queda persistida.
+   * @throws {Error} `IDEMPOTENCY_KEY_CONFLICT` si la clave ya existe; reenvía otros errores de escritura.
+   */
   async function claimReceiptIdempotency({ scope, key, requestFingerprint, fingerprintVersion, session }) {
     try {
       await IdempotencyRecordModel.create(
@@ -445,6 +650,18 @@ export function createPurchaseOrderService({
     }
   }
 
+  /**
+   * Guarda la respuesta de una recepción ya ejecutada en su registro de
+   * idempotencia, dentro de la misma transacción, para poder replayarla.
+   *
+   * @param {object} options - Datos de la confirmación.
+   * @param {string} options.scope - Ámbito de la clave, que incluye al usuario.
+   * @param {string} options.key - Valor de la `Idempotency-Key`.
+   * @param {object} options.resultBody - DTO del pedido resultante que se persiste.
+   * @param {*} options.session - Sesión de la transacción.
+   * @returns {Promise<void>} Sin valor: el registro queda con estado 201.
+   * @throws {HttpError} 409 si el registro no existe o no se pudo actualizar.
+   */
   async function finalizeReceiptIdempotency({ scope, key, resultBody, session }) {
     const result = await IdempotencyRecordModel.updateOne(
       { scope, key },
@@ -456,6 +673,18 @@ export function createPurchaseOrderService({
     }
   }
 
+  /**
+   * Relee varias veces el registro de idempotencia en sesiones nuevas para
+   * recuperar el resultado de una recepción dudosa, sin asumir que una lectura
+   * temprana significa que la operación no ocurrió.
+   *
+   * @param {object} options - Datos de la búsqueda.
+   * @param {string} options.scope - Ámbito de la clave, que incluye al usuario.
+   * @param {string} options.key - Valor de la `Idempotency-Key`.
+   * @param {string} options.requestFingerprint - Huella esperada de la carga.
+   * @returns {Promise<object|null>} DTO guardado si la clave ya se completó, o `null` si no aparece.
+   * @throws {HttpError} 409 si la clave existe con otra huella.
+   */
   async function resolveReceiptIdempotency({ scope, key, requestFingerprint }) {
     // Relectura acotada en sesiones nuevas: nunca asumir inexistencia por
     // visibilidad diferida ni reejecutar variaciones de stock.
@@ -482,6 +711,14 @@ export function createPurchaseOrderService({
   /**
    * ADR-033: escritura condicional y orden fija. Si otra transacción desactivó
    * el producto, el filtro deja de coincidir y la transacción se aborta.
+   * Incrementa una revisión técnica por producto con un filtro condicional:
+   * si otra transacción desactivó el producto, el filtro deja de coincidir y
+   * la operación se aborta en lugar de proteger un pedido obsoleto.
+   *
+   * @param {string[]} productIds - Productos a proteger, en orden determinista.
+   * @param {*} session - Sesión de la transacción.
+   * @returns {Promise<void>} Sin valor: todas las guardas quedaron escritas.
+   * @throws {HttpError} 409 si algún producto dejó de estar activo.
    */
   async function writePendingGuards(productIds, session) {
     for (const productId of productIds) {
@@ -498,6 +735,16 @@ export function createPurchaseOrderService({
     }
   }
 
+  /**
+   * Crea un pedido en `draft`: valida proveedor y productos, toma un número
+   * del contador propio de pedidos y guarda los ítems con cero recibidos.
+   *
+   * @param {object} [options] - Datos de creación.
+   * @param {object} options.dto - Cuerpo validado con `supplierId` e `items`.
+   * @param {string} options.userId - Usuario autenticado que crea el pedido.
+   * @returns {Promise<object>} DTO del borrador creado, con avisos de selección de proveedor.
+   * @throws {HttpError} 400 si el cuerpo o `userId` no son válidos.
+   */
   async function create({ dto, userId } = {}) {
     if (!dto || typeof dto !== 'object' || Array.isArray(dto)) {
       throw validationError([fieldError('body', 'El cuerpo debe ser un objeto JSON')]);
@@ -517,6 +764,9 @@ export function createPurchaseOrderService({
         session
       });
 
+      // IMPORTANTE: el número se toma con un `$inc` atómico del contador de
+      // pedidos dentro de la misma transacción que guarda el borrador. Si la
+      // creación aborta, el incremento se revierte y no se dejan números huérfanos.
       const { filter, update, options } = buildPurchaseOrderNumberIncrement();
       const counter = await CounterModel.findOneAndUpdate(filter, update, {
         ...options,
@@ -543,7 +793,17 @@ export function createPurchaseOrderService({
     }, TRANSACTION_OPTIONS);
   }
 
-  /** Confirmación transaccional: guarda ADR-033 y pedido `pending` juntos. */
+  /**
+   * Confirmación transaccional: guarda ADR-033 y pedido `pending` juntos.
+   * Verifica que el borrador siga siendo válido, escribe las guardas de los
+   * productos y cambia el estado solo si la versión leída sigue vigente.
+   *
+   * @param {object} [options] - Datos de la confirmación.
+   * @param {*} options.id - Identificador del pedido.
+   * @param {string} options.userId - Usuario autenticado que confirma.
+   * @returns {Promise<object>} DTO del pedido ya en estado `pending`.
+   * @throws {HttpError} 400 si `userId` falta; 404 si el pedido no existe; 409 si el estado o la versión cambiaron; 500 si los datos internos son inválidos.
+   */
   async function confirm({ id, userId } = {}) {
     if (typeof userId !== 'string' || userId.length === 0) {
       throw validationError([fieldError('userId', 'El usuario autenticado es obligatorio')]);
@@ -604,6 +864,17 @@ export function createPurchaseOrderService({
     }, TRANSACTION_OPTIONS);
   }
 
+  /**
+   * Lista pedidos aplicando filtros opcionales de proveedor y estado, en orden
+   * cronológico inverso, y los devuelve como DTO sin campos técnicos.
+   *
+   * @param {object} [options] - Filtros y paginación.
+   * @param {*} [options.supplierId] - Proveedor por el que se filtra.
+   * @param {string} [options.status] - Estado por el que se filtra.
+   * @param {number} [options.skip=0] - Cantidad de pedidos a omitir.
+   * @param {number} [options.limit] - Cantidad máxima de pedidos a devolver.
+   * @returns {Promise<object[]>} DTO de los pedidos encontrados.
+   */
   async function list({ supplierId, status, skip = 0, limit } = {}) {
     const filter = {};
     if (supplierId) filter.supplierId = supplierId;
@@ -617,6 +888,13 @@ export function createPurchaseOrderService({
     return orders.map((order) => toPurchaseOrderDto(order));
   }
 
+  /**
+   * Obtiene un pedido por su identificador y lo devuelve como DTO público.
+   *
+   * @param {*} id - Identificador del pedido.
+   * @returns {Promise<object>} DTO del pedido encontrado.
+   * @throws {HttpError} 404 si no existe el pedido.
+   */
   async function getById(id) {
     const order = await PurchaseOrderModel.findById(id).lean();
     if (!order) {
@@ -625,6 +903,18 @@ export function createPurchaseOrderService({
     return toPurchaseOrderDto(order);
   }
 
+  /**
+   * Edita proveedor e ítems de un pedido `draft` o `pending` sin recepciones.
+   * Si la composición no cambia devuelve el pedido igual; para `pending`
+   * vuelve a proteger la unión de productos antes de escribir.
+   *
+   * @param {object} [options] - Datos de la edición.
+   * @param {*} options.id - Identificador del pedido.
+   * @param {object} options.dto - Nuevos datos con `version`, `supplierId` e `items`.
+   * @param {string} options.userId - Usuario autenticado que edita.
+   * @returns {Promise<object>} DTO del pedido tras la edición (o sin cambios).
+   * @throws {HttpError} 400 si el cuerpo o `userId` son inválidos; 404 si no existe; 409 si el estado, la versión o las recepciones impiden editar; 500 si los datos internos son inválidos.
+   */
   async function update({ id, dto, userId } = {}) {
     if (!dto || typeof dto !== 'object' || Array.isArray(dto)) {
       throw validationError([fieldError('body', 'El cuerpo debe ser un objeto JSON')]);
@@ -728,7 +1018,17 @@ export function createPurchaseOrderService({
   /**
    * P5: recepción idempotente y transaccional. `InventoryService` sigue siendo
    * el único propietario de stock y movimientos; aquí solo se coordina el
-   * pedido, la huella y el resultado reproducible.
+   * pedido, la huella y el resultado reproducible. Si la clave ya se usó con
+   * la misma carga, devuelve la respuesta guardada sin reejecutar nada.
+   *
+   * @param {object} [options] - Datos de la recepción.
+   * @param {*} options.id - Identificador del pedido.
+   * @param {object} options.dto - Cuerpo validado con `items` y `note` opcional.
+   * @param {string} options.idempotencyKey - Clave única de la operación.
+   * @param {string} options.userId - Usuario autenticado que registra la recepción.
+   * @returns {Promise<object>} DTO del pedido actualizado, o el resultado previo si fue un replay.
+   * @throws {HttpError} 500 si faltan dependencias o no se puede confirmar; 400 si IDs, clave, usuario o ítems son inválidos; 409 si hay conflicto de estado, huella o historial.
+   * @throws {Error} Cualquier error no recuperable de la transacción, reenviado sin modificaciones.
    */
   async function receive({ id, dto, idempotencyKey, userId } = {}) {
     if (!IdempotencyRecordModel ||
@@ -749,6 +1049,16 @@ export function createPurchaseOrderService({
     });
     const scope = `${RECEIPT_OPERATION}:${userId}`;
 
+    /**
+     * Cuerpo transaccional de la recepción: reutiliza un resultado previo o
+     * reserva la clave, valida los ítems, incrementa el stock, actualiza los
+     * acumulados del pedido y guarda la respuesta para futuros reintentos.
+     *
+     * @param {*} session - Sesión de la transacción de MongoDB.
+     * @returns {Promise<object>} DTO del pedido tras la recepción.
+     * @throws {HttpError} 409 si la clave tiene otra carga, el pedido cambió o el documento supera el límite; 404 si no existe; 400 si los ítems no pertenecen; 500 si hay datos internos inválidos.
+     * @throws {Error} `RECEIPT_IDEMPOTENCY_PENDING` si la clave está tomada sin resultado todavía.
+     */
     const runInTransaction = async (session) => {
       const existing = await readReceiptRecord(scope, key, session);
       if (existing) {
@@ -840,6 +1150,9 @@ export function createPurchaseOrderService({
         throw conflict('El historial de recepciones alcanzó el límite técnico seguro');
       }
 
+      // IMPORTANTE: el incremento de stock y su movimiento se escriben con la
+      // misma sesión que actualiza el pedido. Si falta alguna de las dos
+      // escrituras se aborta todo: no puede quedar stock sin historial auditable.
       await inventoryService.applyStockVariations({
         variations: lines.map((line) => ({
           productId: line.productId,
@@ -900,7 +1213,15 @@ export function createPurchaseOrderService({
    * P6: cierre administrativo `pending → received`. No es una recepción
    * física: conserva ordered, received, receipts y el número de pedido.
    * No escribe stock, movimientos ni contadores; ADR-033 deja de bloquear
-   * porque el guard solo consulta pedidos `pending`.
+   * porque el guard solo consulta pedidos `pending`. Calcula el resultado
+   * del cierre por producto y cambia el estado solo si la versión sigue vigente.
+   *
+   * @param {object} [options] - Datos del cierre.
+   * @param {*} options.id - Identificador del pedido.
+   * @param {object} options.dto - Cuerpo validado con el motivo del cierre.
+   * @param {string} options.userId - Usuario autenticado que cierra.
+   * @returns {Promise<object>} DTO del pedido cerrado con su `closureOutcome`.
+   * @throws {HttpError} 400 si el cuerpo o `userId` son inválidos; 404 si no existe; 409 si el estado o la versión cambiaron.
    */
   async function close({ id, dto, userId } = {}) {
     if (!dto || typeof dto !== 'object' || Array.isArray(dto)) {
@@ -952,6 +1273,15 @@ export function createPurchaseOrderService({
   /**
    * P6: cancelación `draft|pending → cancelled` (Decisión B) sin recepciones.
    * Es atómica y no hace compensaciones: no stock, movimientos ni contador.
+   * Comprueba que el historial esté vacío y cambia el estado solo si la
+   * versión leída sigue siendo la vigente.
+   *
+   * @param {object} [options] - Datos de la cancelación.
+   * @param {*} options.id - Identificador del pedido.
+   * @param {object} [options.dto] - Cuerpo validado con el motivo opcional.
+   * @param {string} options.userId - Usuario autenticado que cancela.
+   * @returns {Promise<object>} DTO del pedido cancelado.
+   * @throws {HttpError} 400 si `userId` falta; 404 si no existe; 409 si el estado, las recepciones o la versión impiden cancelar; 500 si el historial es inconsistente.
    */
   async function cancel({ id, dto, userId } = {}) {
     if (typeof userId !== 'string' || userId.length === 0) {

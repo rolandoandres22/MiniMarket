@@ -47,15 +47,32 @@ test('Product aplica defaults y expone solo campos públicos en toJSON', () => {
   assert.equal(json.__v, undefined);
 });
 
-test('Product define índice único global de barcodeNormalized e índices de apoyo', () => {
+test('Product define índice único parcial de barcodeNormalized e índices de apoyo', () => {
   const indexes = ProductModel.schema.indexes();
   const barcodeIndex = indexes.find(([fields]) => fields.barcodeNormalized === 1);
 
   assert.ok(barcodeIndex, 'debe existir el índice único de barcodeNormalized');
+  assert.equal(barcodeIndex[1].name, 'barcodeNormalized_partial_unique');
   assert.equal(barcodeIndex[1].unique, true);
-  assert.equal(barcodeIndex[1].partialFilterExpression, undefined);
+  assert.deepEqual(barcodeIndex[1].partialFilterExpression, {
+    barcodeNormalized: { $type: 'string' }
+  });
   assert.ok(indexes.some(([fields]) => fields.isActive === 1 && fields.name === 1));
   assert.equal(ProductModel.schema.path('categoryId').options.index, true);
+});
+
+test('varios productos sin código son válidos y derivan barcodeNormalized null', async () => {
+  for (const barcode of [undefined, null]) {
+    const product = new ProductModel({ ...BASE, barcode });
+    await product.validate();
+    assert.equal(product.barcode, null);
+    assert.equal(product.barcodeNormalized, null);
+    assert.equal(product.toJSON().barcode, null);
+    assert.equal('barcodeNormalized' in product.toJSON(), false);
+  }
+
+  const invalid = await validationFields({ barcode: '' });
+  assert.deepEqual(invalid, ['barcode']);
 });
 
 test('el esquema persistido no impone mínimo cero al stock', async () => {

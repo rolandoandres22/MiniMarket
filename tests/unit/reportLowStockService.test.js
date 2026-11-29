@@ -37,6 +37,19 @@ function order(id, status, items) {
   return { _id: id, status, items };
 }
 
+/** Cinco productos elegibles y dos con stock superior al mínimo (excluidos). */
+function mixedProducts() {
+  return [
+    product(IDS.a, { stock: 5, minStock: 10 }),
+    product(IDS.b, { stock: 3, minStock: 8 }),
+    product(IDS.c, { stock: 3, minStock: 8 }),
+    product(IDS.d, { stock: 1, minStock: 2 }),
+    product(IDS.e, { stock: 2, minStock: 2 }),
+    product('f'.repeat(24), { stock: 9, minStock: 3 }),
+    product('0'.repeat(24), { stock: 6, minStock: 2 })
+  ];
+}
+
 /**
  * Doble de solo lectura: exige los filtros y proyecciones del contrato,
  * simula el filtro Mongo y registra cualquier intento de escritura.
@@ -142,14 +155,18 @@ test('I3-U01: stock menor al mínimo produce faltante positivo', async () => {
   assert.equal(report.items[0].pendingInOrder, 0);
 });
 
-test('I3-U02: stock igual al mínimo produce shortage cero', async () => {
+test('I3-U02: stock igual al mínimo se incluye con shortage cero', async () => {
   const { report } = await run({ products: [product(IDS.a, { stock: 10, minStock: 10 })] });
+  assert.equal(report.total, 1);
+  assert.equal(report.items[0].stock, 10);
   assert.equal(report.items[0].shortage, 0);
 });
 
-test('I3-U03: stock mayor al mínimo no produce faltante negativo', async () => {
+test('I3-U03: stock mayor al mínimo queda excluido del reporte', async () => {
   const { report } = await run({ products: [product(IDS.a, { stock: 14, minStock: 10 })] });
-  assert.equal(report.items[0].shortage, 0);
+  assert.deepEqual(report.items, []);
+  assert.equal(report.total, 0);
+  assert.equal(report.totalPages, 0);
 });
 
 test('I3-U04: stock negativo se admite y aumenta el faltante', async () => {
@@ -158,14 +175,17 @@ test('I3-U04: stock negativo se admite y aumenta el faltante', async () => {
   assert.equal(report.items[0].shortage, 15);
 });
 
-test('I3-U05: minStock cero produce shortage cero', async () => {
+test('I3-U05: stock cero se incluye cuando no supera el mínimo', async () => {
   const { report } = await run({
     products: [
       product(IDS.a, { stock: 0, minStock: 0 }),
-      product(IDS.b, { stock: 4, minStock: 0 })
+      product(IDS.b, { stock: 4, minStock: 0 }),
+      product(IDS.c, { stock: 0, minStock: 3 })
     ]
   });
-  assert.deepEqual(report.items.map((row) => row.shortage), [0, 0]);
+  assert.deepEqual(report.items.map((row) => row.productId), [IDS.c, IDS.a]);
+  assert.deepEqual(report.items.map((row) => row.shortage), [3, 0]);
+  assert.equal(report.total, 2);
 });
 
 test('I3-U06: expone el faltante positivo sin modificar existencias', async () => {
@@ -193,6 +213,18 @@ test('I3-U08: el producto inactivo queda excluido del total', async () => {
   assert.deepEqual(report.items.map((row) => row.productId), [IDS.a]);
 });
 
+test('I3-U08b: solo activos superiores al mínimo o inactivos produce resultado vacío', async () => {
+  const { report } = await run({
+    products: [
+      product(IDS.a, { stock: 9, minStock: 3 }),
+      product(IDS.b, { isActive: false, stock: 0, minStock: 99 })
+    ]
+  });
+  assert.deepEqual(report.items, []);
+  assert.equal(report.total, 0);
+  assert.equal(report.totalPages, 0);
+});
+
 test('I3-U09: producto sin pedidos pendientes informa cero', async () => {
   const { report } = await run({
     products: [product(IDS.a)],
@@ -207,6 +239,18 @@ test('I3-U10: un pedido pending aporta su saldo', async () => {
     orders: [order('o'.repeat(24), 'pending', [line(IDS.a, 9, 2)])]
   });
   assert.equal(report.items[0].pendingInOrder, 7);
+});
+
+test('I3-U10b: faltante y pendientes se calculan sobre el producto filtrado', async () => {
+  const { report } = await run({
+    products: [product(IDS.a, { stock: 2, minStock: 5 })],
+    orders: [order('o'.repeat(24), 'pending', [line(IDS.a, 4, 1)])]
+  });
+  assert.equal(report.total, 1);
+  assert.equal(report.items[0].stock, 2);
+  assert.equal(report.items[0].minStock, 5);
+  assert.equal(report.items[0].shortage, 3);
+  assert.equal(report.items[0].pendingInOrder, 3);
 });
 
 test('I3-U11: dos pedidos pending del mismo producto se suman', async () => {
@@ -347,15 +391,13 @@ test('I3-U23: un error de lectura de PurchaseOrder nunca se trata como sin pendi
   );
 });
 
-test('I3-U24: la paginación solo corta items y respeta total', async () => {
-  const { report } = await run({
-    products: [product(IDS.a), product(IDS.b), product(IDS.c)]
-  }, { page: '2', limit: '2' });
+test('I3-U24: la paginación corta después del filtro y respeta total', async () => {
+  const { report } = await run({ products: mixedProducts() }, { page: '2', limit: '2' });
   assert.equal(report.page, 2);
   assert.equal(report.limit, 2);
-  assert.deepEqual(report.items.map((row) => row.productId), [IDS.c]);
-  assert.equal(report.total, 3);
-  assert.equal(report.totalPages, 2);
+  assert.deepEqual(report.items.map((row) => row.productId), [IDS.a, IDS.d]);
+  assert.equal(report.total, 5);
+  assert.equal(report.totalPages, 3);
 });
 
 test('I3-U25: el orden es shortage DESC, stock ASC y productId ASC', async () => {
@@ -371,24 +413,22 @@ test('I3-U25: el orden es shortage DESC, stock ASC y productId ASC', async () =>
 });
 
 test('I3-U26: total y totalPages no dependen de la página solicitada', async () => {
-  const products = [product(IDS.a), product(IDS.b), product(IDS.c)];
+  const products = mixedProducts();
   const first = (await run({ products }, { page: '1', limit: '1' })).report;
   const third = (await run({ products }, { page: '3', limit: '1' })).report;
-  assert.equal(first.total, 3);
-  assert.equal(third.total, 3);
-  assert.equal(first.totalPages, 3);
-  assert.equal(third.totalPages, 3);
-  assert.deepEqual(first.items.map((row) => row.productId), [IDS.a]);
-  assert.deepEqual(third.items.map((row) => row.productId), [IDS.c]);
+  assert.equal(first.total, 5);
+  assert.equal(third.total, 5);
+  assert.equal(first.totalPages, 5);
+  assert.equal(third.totalPages, 5);
+  assert.deepEqual(first.items.map((row) => row.productId), [IDS.b]);
+  assert.deepEqual(third.items.map((row) => row.productId), [IDS.a]);
 });
 
-test('I3-U27: una página fuera de rango devuelve items vacío', async () => {
-  const { report } = await run({
-    products: [product(IDS.a), product(IDS.b), product(IDS.c)]
-  }, { page: '5', limit: '2' });
+test('I3-U27: una página fuera de rango devuelve items vacío sin contar excluidos', async () => {
+  const { report } = await run({ products: mixedProducts() }, { page: '7', limit: '2' });
   assert.deepEqual(report.items, []);
-  assert.equal(report.total, 3);
-  assert.equal(report.totalPages, 2);
+  assert.equal(report.total, 5);
+  assert.equal(report.totalPages, 3);
 });
 
 test('I3-U28: el servicio no intenta ninguna escritura', async () => {
@@ -402,4 +442,15 @@ test('I3-U28: el servicio no intenta ninguna escritura', async () => {
     ['Product', 'name barcode stock minStock'],
     ['PurchaseOrder', 'items']
   ]);
+});
+
+test('ADR-037: el reporte de stock bajo informa barcode null sin cambiar orden ni fórmula', async () => {
+  const withoutCode = { ...product(IDS.a), barcode: null };
+  const absent = (({ barcode, ...rest }) => rest)(product(IDS.b));
+  const { report, calls } = await run({ products: [withoutCode, absent] });
+
+  assert.equal(report.total, 2);
+  assert.deepEqual(report.items.map((item) => item.barcode), [null, null]);
+  assert.deepEqual(report.items.map((item) => item.shortage), [5, 5]);
+  assert.deepEqual(calls.writes, []);
 });

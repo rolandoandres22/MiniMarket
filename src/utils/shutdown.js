@@ -1,6 +1,17 @@
+// IMPORTANTE: el apagado cierra HTTP, desconecta MongoDB y termina con un código
+// según el resultado; un temporizador evita esperar indefinidamente.
+// Es idempotente: señales repetidas no inician un segundo cierre.
 /**
  * Construye un manejador de cierre idempotente con dependencias inyectables
  * para poder probarlo sin abrir puertos ni conectar a MongoDB.
+ *
+ * @param {Object} deps - Dependencias inyectadas en la fábrica.
+ * @param {*} deps.server - Servidor HTTP que expone `close`.
+ * @param {Function} deps.disconnect - Función que cierra la conexión con MongoDB.
+ * @param {*} deps.logger - Logger opcional con `warn`, `info` y `error`.
+ * @param {number} [deps.timeoutMs=10000] - Milisegundos antes del cierre forzado.
+ * @param {Function} [deps.exit] - Función que termina el proceso con un código.
+ * @returns {Function} Manejador de señal listo para registrar.
  */
 export function createShutdownHandler({
   server,
@@ -11,6 +22,12 @@ export function createShutdownHandler({
 }) {
   let closing = false;
 
+  /**
+   * Cierra el servidor y la base una sola vez para la señal recibida.
+   *
+   * @param {string} [signal='unknown'] - Señal o motivo que disparó el cierre.
+   * @returns {void}
+   */
   return function shutdown(signal = 'unknown') {
     if (closing) {
       logger?.warn?.(

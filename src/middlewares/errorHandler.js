@@ -8,6 +8,12 @@ const DEFAULT_MESSAGES = {
   429: 'Demasiadas solicitudes'
 };
 
+/**
+ * Traduce un código HTTP de error al código de aplicación estable del sobre de
+ * respuesta. Para estados sin correspondencia devuelve `REQUEST_ERROR`.
+ * @param {number} status Código HTTP del error.
+ * @returns {string} Código de error usado en la respuesta JSON.
+ */
 function codeForStatus(status) {
   switch (status) {
     case 400:
@@ -32,9 +38,24 @@ function codeForStatus(status) {
 /**
  * Middleware global de errores. Los detalles completos quedan en el log;
  * el cliente recibe un sobre uniforme sin trazas ni mensajes internos.
+ * @param {object} logger Logger estructurado con método `error`.
+ * @returns {Function} Middleware `errorHandler`.
  */
 export function createErrorHandler(logger) {
+  /**
+   * Convierte el error recibido en una respuesta JSON uniforme, distinguiendo
+   * JSON malformado, errores HTTP 4xx y fallos internos. Solo registra el
+   * detalle completo cuando el estado es 500 o mayor.
+   * @param {Error|object} err Error original de Express o de la aplicación.
+   * @param {object} req Solicitud con `req.id` para correlacionar el log.
+   * @param {object} res Respuesta usada para enviar el sobre de error.
+   * @param {Function} next Función para propagar si ya se enviaron cabeceras.
+   * @returns {void}
+   */
   return function errorHandler(err, req, res, next) {
+    // IMPORTANTE: Si ya se enviaron cabeceras no se puede responder de nuevo.
+    // IMPORTANTE: Se delega el error a `next` para que Express lo propague y
+    // IMPORTANTE: cierre la conexión sin mezclar dos respuestas.
     if (res.headersSent) {
       next(err);
       return;

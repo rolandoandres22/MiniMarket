@@ -203,12 +203,12 @@ test('salePriceCents es entrada prohibida en CALCULATED y precio calculado en la
   assert.equal(JSON.stringify(create).includes('"salePriceCents"'), false);
   assert.deepEqual(create.required, [
     'name',
-    'barcode',
     'categoryId',
     'pricingMode',
     'costPriceCents',
     'profitPercentage'
   ]);
+  assert.equal(create.properties.barcode.nullable, true);
 
   const response = schemas.ProductCalculated;
   assert.equal(response.properties.salePriceCents.type, 'integer');
@@ -224,11 +224,11 @@ test('salePriceCents es entrada prohibida en CALCULATED y precio calculado en la
   }
   assert.deepEqual(schemas.ProductCreateManual.required, [
     'name',
-    'barcode',
     'categoryId',
     'pricingMode',
     'salePriceCents'
   ]);
+  assert.equal(schemas.ProductCreateManual.properties.barcode.nullable, true);
 });
 
 test('PATCH documenta recálculo, edición ordinaria y transiciones sin campos rechazados', () => {

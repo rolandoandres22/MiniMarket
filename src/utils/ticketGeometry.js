@@ -9,6 +9,14 @@ import { fieldError, validationError } from './httpError.js';
 /** 1 pulgada = 25.4 mm = 72 pt. */
 export const MM_TO_PT = 72 / 25.4;
 
+/**
+ * Convierte milímetros a puntos y rechaza medidas no finitas o negativas.
+ *
+ * @param {number} millimeters - Medida en milímetros.
+ * @param {string} [field='milímetros'] - Nombre del campo usado en el error.
+ * @returns {number} La medida convertida a puntos.
+ * @throws {HttpError} si la medida no es un número finito no negativo.
+ */
 export function mmToPt(millimeters, field = 'milímetros') {
   if (typeof millimeters !== 'number' || !Number.isFinite(millimeters) || millimeters < 0) {
     throw validationError([fieldError(field, 'Debe ser un número finito no negativo')]);
@@ -46,7 +54,15 @@ const NUMERIC_FIELDS = Object.freeze([
   'ruleLineHeightPt'
 ]);
 
-/** Construye y valida una geometría; los overrides permiten ajustes futuros. */
+/**
+ * Construye y valida una geometría; los overrides permiten ajustes futuros.
+ * Combina los valores recibidos con los defaults, comprueba que quepan en el
+ * papel y agrega las medidas convertidas a puntos.
+ *
+ * @param {object} [overrides={}] - Medidas y tamaños que reemplazan a los defaults.
+ * @returns {object} Geometría validada, congelada y con sus valores en puntos.
+ * @throws {HttpError} si hay parámetros desconocidos, medidas inválidas o no caben.
+ */
 export function createTicketGeometry(overrides = {}) {
   if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) {
     throw validationError([fieldError('geometry', 'Debe ser un objeto')]);
@@ -69,6 +85,9 @@ export function createTicketGeometry(overrides = {}) {
   const contentWidthPt = values.contentWidthMm * MM_TO_PT;
   const marginPt = values.marginMm * MM_TO_PT;
   const epsilon = 1e-6;
+
+  // IMPORTANTE: se tolera 1e-6 pt al comparar anchos convertidos desde mm.
+  // IMPORTANTE: evita rechazar medidas válidas por el redondeo de la conversión.
 
   if (contentWidthPt > paperWidthPt + epsilon) {
     details.push(fieldError('contentWidthMm', 'El ancho útil no puede superar el ancho del papel'));

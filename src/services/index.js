@@ -31,6 +31,7 @@ import { createSalePreviewService } from './salePreviewService.js';
 import { createSaleConfirmationService } from './saleConfirmationService.js';
 import { createSaleCancellationService } from './saleCancellationService.js';
 import { createSaleListingService } from './saleListingService.js';
+import { createSellerDashboardService } from './sellerDashboardService.js';
 import { createPurchaseOrderService } from './purchaseOrderService.js';
 import {
   collectPendingByProduct,
@@ -41,8 +42,16 @@ import { createReportTopProductsService } from './reportTopProductsService.js';
 import { createReportLowStockService } from './reportLowStockService.js';
 
 /**
- * Contenedor explícito de dependencias. Los modelos se pueden reemplazar en
- * pruebas; la aplicación real usa los modelos Mongoose de `02-auth`.
+ * Contenedor explícito de dependencias: resuelve modelos y arma todos los
+ * servicios de la API. Los modelos se pueden reemplazar en pruebas.
+ *
+ * @param {object} [connection=mongoose.connection] - Conexión usada en transacciones.
+ * @param {string} [jwtSecret=''] - Clave de firma de credenciales.
+ * @param {number} [csrfTtlMs] - Vigencia alternativa de la defensa contra CSRF.
+ * @param {Function} [hasActiveProducts] - Consulta de productos activos inyectada.
+ * @param {Function} [hasPendingOrders] - Consulta de pedidos pendientes inyectada.
+ * @param {object} [models={}] - Modelos Mongoose a reemplazar en pruebas.
+ * @returns {object} Modelos resueltos y servicios listos para inyectar en controladores.
  */
 export function createServices({
   connection = mongoose.connection,
@@ -159,6 +168,11 @@ export function createServices({
     SaleModel: resolvedModels.SaleModel
   });
 
+  // ADR-038: lectura agregada del seller; una sola agregación sobre SaleModel.
+  const sellerDashboardService = createSellerDashboardService({
+    SaleModel: resolvedModels.SaleModel
+  });
+
   // P4: pedidos y sugerencias comparten los modelos ya resueltos. No se crea
   // un contador paralelo; el adaptador de ADR-033 se resolvió arriba.
   const purchaseOrderService = createPurchaseOrderService({
@@ -212,6 +226,7 @@ export function createServices({
     saleConfirmationService,
     saleCancellationService,
     saleListingService,
+    sellerDashboardService,
     purchaseOrderService,
     purchaseOrderSuggestionService,
     reportSalesService,

@@ -1,0 +1,86 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* Las reglas de layout usan display propio y deben respetar el atributo hidden. */
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin-top: 0;
+}
+
+h1 {
+  font-size: 1.4rem;
+  letter-spacing: -0.02em;
+}
+
+h2 {
+  font-size: 1.1rem;
+}
+
+h3 {
+  font-size: 1rem;
+}
+
+a {
+  color: var(--color-primary-strong);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+.boot {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  color: var(--color-muted);
+}
+
+.muted {
+  color: var(--color-muted);
+  padding-left: 7px;
+}
+
+.warning-text {
+  color: var(--color-warning);
+  font-size: 0.9rem;
+}
+
+.form-error {
+  min-height: 1.2rem;
+  margin: 0;
+  color: var(--color-danger);
+  font-size: 0.875rem;
+}
+
+.loading {
+  padding: var(--space-8);
+  color: var(--color-muted);
+  text-align: center;
+}

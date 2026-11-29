@@ -26,10 +26,27 @@ const ITEM_FIELDS = ['productId', 'quantity'];
 const DISCOUNT_FIELDS = ['type', 'value'];
 const CANCELLATION_FIELDS = ['reason'];
 
+/**
+ * Reconoce los objetos simples usados por los DTO de venta.
+ * Descarta `null`, arreglos y primitivos antes de leer sus campos.
+ *
+ * @param {*} value Valor a comprobar.
+ * @returns {boolean} `true` si es un objeto no nulo y no arreglo.
+ */
 function isObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+/**
+ * Acumula errores para las claves que no forman parte del DTO permitido.
+ * El prefijo permite señalar la ruta exacta dentro de renglones o descuento.
+ *
+ * @param {Object} source Objeto cuyas claves se revisan.
+ * @param {string[]} allowed Lista de nombres de campo aceptados.
+ * @param {Array} details Lista de errores acumulados.
+ * @param {string} [prefix=''] Prefijo de la ruta del campo inválido.
+ * @returns {void}
+ */
 function rejectUnknown(source, allowed, details, prefix = '') {
   for (const key of Object.keys(source)) {
     if (!allowed.includes(key)) {
@@ -38,6 +55,16 @@ function rejectUnknown(source, allowed, details, prefix = '') {
   }
 }
 
+/**
+ * Valida los renglones de una venta y los devuelve ordenados por producto.
+ * Comprueba el arreglo no vacío, el tope de ítems, el formato del ObjectId,
+ * la cantidad entera segura y la ausencia de productos repetidos.
+ *
+ * @param {*} value Valor crudo de `items`.
+ * @param {Array} [details=[]] Lista donde se acumulan los errores de campo.
+ * @returns {Array<{productId: string, quantity: number}>} Renglones válidos,
+ *   ordenados con `sortSaleItems`; puede estar vacío si hubo errores.
+ */
 export function validateSaleItems(value, details = []) {
   if (!Array.isArray(value)) {
     details.push(fieldError('items', 'items debe ser un arreglo'));
@@ -96,6 +123,16 @@ export function validateSaleItems(value, details = []) {
   return sortSaleItems(normalized);
 }
 
+/**
+ * Valida el objeto de descuento sin calcular importes ni aplicarlo al total.
+ * Acepta `fixed` en centavos y `percentage` con el valor decimal del contrato;
+ * las claves ajenas al DTO se informan como errores.
+ *
+ * @param {*} value Valor crudo de `discount`.
+ * @param {Array} [details=[]] Lista donde se acumulan los errores de campo.
+ * @returns {Object|undefined} `{ type, value }` normalizado, o `undefined`
+ *   si el descuento no es válido.
+ */
 export function validateSaleDiscount(value, details = []) {
   const before = details.length;
   if (!isObject(value)) {
@@ -154,6 +191,9 @@ export function validateSaleRequest(body) {
     paymentMethod = source.paymentMethod;
   }
 
+  // IMPORTANTE: Sin la bandera se asume que no se acepta vender a negativo;
+  // la aceptación explícita se exige al confirmar, no al preparar el preview,
+  // para no autorizar un saldo negativo por defecto (I4/I3).
   let acceptsNegativeStock = false;
   if (Object.prototype.hasOwnProperty.call(source, 'acceptsNegativeStock')) {
     if (typeof source.acceptsNegativeStock !== 'boolean') {

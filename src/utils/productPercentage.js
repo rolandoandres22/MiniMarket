@@ -11,7 +11,12 @@ import { fieldError, validationError } from './httpError.js';
 export const MAX_PROFIT_PERCENTAGE = 1000;
 export const MAX_PROFIT_CENTISECONDS = MAX_PROFIT_PERCENTAGE * 100;
 
-/** Expande `1e1` → `10` y `1e-3` → `0.001` sin alterar otros literales. */
+/**
+ * Expande `1e1` → `10` y `1e-3` → `0.001` sin alterar otros literales.
+ *
+ * @param {*} value - Número del que se quiere su representación decimal.
+ * @returns {string} Texto decimal canónico o String(value) para otros tipos.
+ */
 export function expandDecimalExponential(value) {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     return String(value);
@@ -43,6 +48,11 @@ export function expandDecimalExponential(value) {
  * Devuelve `P` como entero o `undefined` y agrega un detalle por campo.
  * Rechaza cadenas, no finitos, fuera de rango y más de dos decimales sin
  * redondear ni aplicar tolerancias.
+ *
+ * @param {*} value - Porcentaje JSON finito entre 0 y 1000 con hasta dos decimales.
+ * @param {string} [field='profitPercentage'] - Nombre del campo informado en los detalles.
+ * @param {Array} [details=[]] - Arreglo donde se acumulan los errores por campo.
+ * @returns {number|undefined} Centésimas de punto porcentual o undefined si es inválido.
  */
 export function parseProfitPercentage(value, field = 'profitPercentage', details = []) {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
@@ -78,7 +88,14 @@ export function parseProfitPercentage(value, field = 'profitPercentage', details
   return centiseconds;
 }
 
-/** Igual que `parseProfitPercentage`, pero lanza el sobre de ADR-008. */
+/**
+ * Igual que `parseProfitPercentage`, pero lanza el sobre de ADR-008.
+ *
+ * @param {*} value - Porcentaje que se quiere convertir.
+ * @param {string} [field='profitPercentage'] - Nombre del campo informado.
+ * @returns {number} Centésimas de punto porcentual.
+ * @throws {HttpError} Error 400 con los detalles si el porcentaje no es válido.
+ */
 export function profitPercentageToCentiseconds(value, field = 'profitPercentage') {
   const details = [];
   const centiseconds = parseProfitPercentage(value, field, details);
@@ -88,6 +105,12 @@ export function profitPercentageToCentiseconds(value, field = 'profitPercentage'
   return centiseconds;
 }
 
+/**
+ * Indica si un porcentaje puede convertirse a centésimas sin generar errores.
+ *
+ * @param {*} value - Porcentaje que se quiere comprobar.
+ * @returns {boolean} true si la conversión es válida.
+ */
 export function isValidProfitPercentage(value) {
   const details = [];
   return parseProfitPercentage(value, 'profitPercentage', details) !== undefined;

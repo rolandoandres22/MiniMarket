@@ -29,14 +29,39 @@ const PROTECTED_FIELD_MESSAGES = {
   __v: 'Campo técnico no modificable'
 };
 
+/**
+ * Acumula un error por campo en la lista de detalles de validación.
+ *
+ * @param {Array} details Lista de errores.
+ * @param {string} field Campo implicado.
+ * @param {string} message Mensaje del error.
+ * @returns {void}
+ */
 function push(details, field, message) {
   details.push(fieldError(field, message));
 }
 
+/**
+ * Comprueba que la clave exista como propiedad propia y no provenga del
+ * prototipo; distingue "no enviada" de "enviada con valor nulo".
+ *
+ * @param {Object} source Objeto a inspeccionar.
+ * @param {string} key Clave buscada.
+ * @returns {boolean} `true` si la clave es propia del objeto.
+ */
 function hasOwn(source, key) {
   return Object.prototype.hasOwnProperty.call(source, key);
 }
 
+/**
+ * Normaliza y valida el nombre comercial: exige texto, lo recorta y mide su
+ * longitud en puntos de código Unicode.
+ *
+ * @param {unknown} value Nombre recibido.
+ * @param {Array} [details] Lista donde se acumulan los errores.
+ * @param {string} [field] Nombre del campo para el detalle.
+ * @returns {string|undefined} El nombre normalizado o `undefined` si es inválido.
+ */
 export function validateProductName(value, details = [], field = 'name') {
   if (typeof value !== 'string') {
     push(details, field, 'El nombre es obligatorio y debe ser una cadena de texto');
@@ -53,6 +78,15 @@ export function validateProductName(value, details = [], field = 'name') {
   return trimmed;
 }
 
+/**
+ * Normaliza y valida la descripción: admite cadena vacía, recorta espacios y
+ * limita la longitud en puntos de código.
+ *
+ * @param {unknown} value Descripción recibida.
+ * @param {Array} [details] Lista de errores.
+ * @param {string} [field] Nombre del campo para el detalle.
+ * @returns {string|undefined} La descripción normalizada o `undefined` si es inválida.
+ */
 export function validateProductDescription(value, details = [], field = 'description') {
   if (typeof value !== 'string') {
     push(details, field, 'La descripción debe ser una cadena de texto');
@@ -68,6 +102,17 @@ export function validateProductDescription(value, details = [], field = 'descrip
   return trimmed;
 }
 
+/**
+ * Verifica que un número sea un entero seguro dentro del rango indicado; se
+ * reutiliza para cantidades, importes y números de versión.
+ *
+ * @param {unknown} value Valor a comprobar.
+ * @param {string} field Campo para el detalle de error.
+ * @param {Array} [details] Lista de errores.
+ * @param {number} [min=0] Límite inferior.
+ * @param {number} [max=999999999] Límite superior.
+ * @returns {number|undefined} El valor válido o `undefined` si falló.
+ */
 export function validateSafeCount(value, field, details = [], { min = 0, max = MAX_COUNT } = {}) {
   if (!Number.isSafeInteger(value) || value < min || value > max) {
     push(details, field, `Debe ser un entero seguro entre ${min} y ${max}`);
@@ -77,14 +122,41 @@ export function validateSafeCount(value, field, details = [], { min = 0, max = M
   return value;
 }
 
+/**
+ * Valida el saldo inicial de stock del alta, con mínimo cero; las variaciones
+ * posteriores corresponden a los movimientos de inventario.
+ *
+ * @param {unknown} value Stock recibido.
+ * @param {Array} [details] Lista de errores.
+ * @returns {number|undefined} El stock válido o `undefined` si es inválido.
+ */
 export function validateStock(value, details = []) {
   return validateSafeCount(value, 'stock', details);
 }
 
+/**
+ * Valida el umbral de reposición como entero seguro no negativo, sin exigir
+ * que sea menor o igual al stock.
+ *
+ * @param {unknown} value Umbral recibido.
+ * @param {Array} [details] Lista de errores.
+ * @returns {number|undefined} El umbral válido o `undefined` si es inválido.
+ */
 export function validateMinStock(value, details = []) {
   return validateSafeCount(value, 'minStock', details);
 }
 
+// IMPORTANTE: los importes se manipulan como centavos enteros (ADR-004).
+// Así se evitan artefactos de punto flotante al calcular precios en ARS con dos decimales.
+/**
+ * Valida un importe monetario como entero seguro dentro del rango permitido,
+ * sin convertir decimales ni cadenas.
+ *
+ * @param {unknown} value Importe en centavos.
+ * @param {string} field Campo para el detalle de error.
+ * @param {Array} [details] Lista de errores.
+ * @returns {number|undefined} Los centavos válidos o `undefined` si falló.
+ */
 export function validateCents(value, field, details = []) {
   return validateSafeCount(value, field, details);
 }
@@ -93,8 +165,20 @@ export function validateCents(value, field, details = []) {
  * Validadores puros de precios (ADR-004 y ADR-035). No escriben documentos,
  * no incrementan `version` y no modifican los objetos recibidos: devuelven un
  * DTO nuevo o lanzan `400 VALIDATION_ERROR` con el sobre de ADR-008.
+ *
+ * Se usan en el alta, en la edición sin cambio de modalidad y en las
+ * transiciones entre `CALCULATED` y `MANUAL`; los detalles se acumulan por campo.
  */
 
+/**
+ * Comprueba que la modalidad de precio sea una de las dos admitidas por el
+ * catálogo.
+ *
+ * @param {unknown} value Modalidad recibida.
+ * @param {Array} [details] Lista de errores.
+ * @param {string} [field] Nombre del campo para el detalle.
+ * @returns {string|undefined} La modalidad válida o `undefined` si no se admite.
+ */
 export function validatePricingMode(value, details = [], field = 'pricingMode') {
   if (!PRICING_MODES.includes(value)) {
     push(details, field, 'La modalidad debe ser CALCULATED o MANUAL');
@@ -103,6 +187,15 @@ export function validatePricingMode(value, details = [], field = 'pricingMode') 
   return value;
 }
 
+/**
+ * Exige un porcentaje numérico en `CALCULATED` y delega en el conversor exacto
+ * el rango y los dos decimales como máximo.
+ *
+ * @param {unknown} value Porcentaje recibido.
+ * @param {Array} [details] Lista de errores.
+ * @param {string} [field] Nombre del campo para el detalle.
+ * @returns {number|undefined} El porcentaje válido o `undefined` si falló.
+ */
 export function validateProfitPercentage(value, details = [], field = 'profitPercentage') {
   if (value === undefined || value === null) {
     push(details, field, 'El porcentaje es obligatorio y debe ser un número JSON en CALCULATED');
@@ -113,6 +206,15 @@ export function validateProfitPercentage(value, details = [], field = 'profitPer
   return typeof value === 'number' ? value : undefined;
 }
 
+/**
+ * Comprueba que el porcentaje sea `null` o esté ausente, como exige la
+ * modalidad manual.
+ *
+ * @param {unknown} value Porcentaje recibido.
+ * @param {Array} details Lista de errores.
+ * @param {string} [field] Nombre del campo para el detalle.
+ * @returns {null|undefined} `null` si está ausente o es nulo; `undefined` si tiene otro valor.
+ */
 function validateNullProfitPercentage(value, details, field = 'profitPercentage') {
   if (value === undefined || value === null) {
     return null;
@@ -121,6 +223,14 @@ function validateNullProfitPercentage(value, details, field = 'profitPercentage'
   return undefined;
 }
 
+/**
+ * Exige costo en `CALCULATED` y lo valida como importe en centavos.
+ *
+ * @param {unknown} value Costo recibido.
+ * @param {Array} details Lista de errores.
+ * @param {string} [field] Nombre del campo para el detalle.
+ * @returns {number|undefined} El costo válido o `undefined` si falta o es inválido.
+ */
 function validateRequiredCost(value, details, field = 'costPriceCents') {
   if (value === undefined || value === null) {
     push(details, field, 'El costo es obligatorio en CALCULATED');
@@ -129,6 +239,15 @@ function validateRequiredCost(value, details, field = 'costPriceCents') {
   return validateCents(value, field, details);
 }
 
+/**
+ * Acepta costo ausente o `null` en `MANUAL` y, si se informa, lo valida como
+ * importe en centavos.
+ *
+ * @param {unknown} value Costo recibido.
+ * @param {Array} details Lista de errores.
+ * @param {string} [field] Nombre del campo para el detalle.
+ * @returns {number|null|undefined} El costo, `null` si no se informó o `undefined` si es inválido.
+ */
 function validateOptionalCost(value, details, field = 'costPriceCents') {
   if (value === undefined || value === null) {
     return null;
@@ -136,6 +255,15 @@ function validateOptionalCost(value, details, field = 'costPriceCents') {
   return validateCents(value, field, details);
 }
 
+/**
+ * Compone el DTO de precios calculados a partir del costo y el porcentaje ya
+ * validados, obteniendo el precio de venta en el servidor.
+ *
+ * @param {number|undefined} costPriceCents Costo validado.
+ * @param {number|undefined} profitPercentage Porcentaje validado.
+ * @param {Array} details Lista de errores.
+ * @returns {Object|undefined} DTO calculado o `undefined` si falta información o hay errores.
+ */
 function calculatedPricing(costPriceCents, profitPercentage, details) {
   if (costPriceCents === undefined || profitPercentage === undefined || details.length > 0) {
     return undefined;
@@ -149,6 +277,14 @@ function calculatedPricing(costPriceCents, profitPercentage, details) {
   return { pricingMode: 'CALCULATED', costPriceCents, profitPercentage, salePriceCents };
 }
 
+/**
+ * Valida el alta en modalidad calculada: prohíbe `salePriceCents` del cliente
+ * y exige costo y porcentaje.
+ *
+ * @param {Object} source Cuerpo recibido.
+ * @param {Array} details Lista de errores.
+ * @returns {Object|undefined} DTO de precios o `undefined` si hay errores.
+ */
 function createCalculated(source, details) {
   if (hasOwn(source, 'salePriceCents')) {
     push(details, 'salePriceCents', 'El precio lo calcula el servidor en CALCULATED');
@@ -159,6 +295,14 @@ function createCalculated(source, details) {
   return calculatedPricing(costPriceCents, profitPercentage, details);
 }
 
+/**
+ * Valida el alta en modalidad manual: exige precio fijado por el cliente,
+ * porcentaje `null` y costo opcional.
+ *
+ * @param {Object} source Cuerpo recibido.
+ * @param {Array} details Lista de errores.
+ * @returns {Object|undefined} DTO de precios o `undefined` si hay errores.
+ */
 function createManual(source, details) {
   const salePriceCents = validateCents(source.salePriceCents, 'salePriceCents', details);
   const profitPercentage = validateNullProfitPercentage(source.profitPercentage, details);
@@ -175,6 +319,13 @@ function createManual(source, details) {
   return { pricingMode: 'MANUAL', costPriceCents, profitPercentage, salePriceCents };
 }
 
+/**
+ * Valida el bloque de precios del alta y elige la rama según `pricingMode`.
+ *
+ * @param {unknown} body Cuerpo JSON recibido.
+ * @returns {Object} DTO de precios listo para persistir.
+ * @throws {validationError} Si la modalidad o los campos de esa modalidad son inválidos.
+ */
 export function validatePricingForCreate(body) {
   const details = [];
   const source = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
@@ -195,6 +346,15 @@ export function validatePricingForCreate(body) {
   return pricing;
 }
 
+/**
+ * Recalcula el precio de un producto ya calculado, tomando del estado actual
+ * los campos que el parche no envía; rechaza `salePriceCents` del cliente.
+ *
+ * @param {Object} current Estado persistido del producto.
+ * @param {Object} source Parche recibido.
+ * @param {Array} details Lista de errores.
+ * @returns {Object|undefined} DTO recalculado o `undefined` si hay errores.
+ */
 function recalculateCalculated(current, source, details) {
   if (hasOwn(source, 'salePriceCents')) {
     push(details, 'salePriceCents', 'El precio lo calcula el servidor en CALCULATED');
@@ -210,6 +370,15 @@ function recalculateCalculated(current, source, details) {
   return calculatedPricing(costPriceCents, profitPercentage, details);
 }
 
+/**
+ * Aplica un parche sobre un producto manual conservando costo y precio actuales
+ * cuando no se envían, y exigiendo que el porcentaje siga siendo `null`.
+ *
+ * @param {Object} current Estado persistido del producto.
+ * @param {Object} source Parche recibido.
+ * @param {Array} details Lista de errores.
+ * @returns {Object|undefined} DTO resultante o `undefined` si hay errores.
+ */
 function applyManual(current, source, details) {
   const costPriceCents = hasOwn(source, 'costPriceCents')
     ? validateOptionalCost(source.costPriceCents, details)
@@ -236,6 +405,15 @@ function applyManual(current, source, details) {
   return { pricingMode: 'MANUAL', costPriceCents, profitPercentage, salePriceCents };
 }
 
+/**
+ * Valida la transición a modalidad manual: exige `salePriceCents` explícito
+ * y deja el porcentaje en `null`.
+ *
+ * @param {Object} current Estado persistido del producto.
+ * @param {Object} source Parche recibido.
+ * @param {Array} details Lista de errores.
+ * @returns {Object|undefined} DTO manual o `undefined` si hay errores.
+ */
 function toManual(current, source, details) {
   let salePriceCents;
   if (hasOwn(source, 'salePriceCents')) {
@@ -262,6 +440,15 @@ function toManual(current, source, details) {
   return { pricingMode: 'MANUAL', costPriceCents, profitPercentage, salePriceCents };
 }
 
+/**
+ * Valida la transición a modalidad calculada: exige costo y porcentaje
+ * explícitos y prohíbe que el cliente fije el precio.
+ *
+ * @param {Object} current Estado persistido del producto.
+ * @param {Object} source Parche recibido.
+ * @param {Array} details Lista de errores.
+ * @returns {Object|undefined} DTO calculado o `undefined` si hay errores.
+ */
 function toCalculated(current, source, details) {
   if (hasOwn(source, 'salePriceCents')) {
     push(details, 'salePriceCents', 'El precio lo calcula el servidor en CALCULATED');
@@ -284,6 +471,15 @@ function toCalculated(current, source, details) {
   return calculatedPricing(costPriceCents, profitPercentage, details);
 }
 
+/**
+ * Valida un parche de precios contra la modalidad vigente y resuelve si se
+ * recalcula, se mantiene manual o se cambia de modalidad.
+ *
+ * @param {Object} current Estado persistido del producto.
+ * @param {Object} patch Parche recibido.
+ * @returns {Object} DTO de precios resultante.
+ * @throws {validationError} Si el estado actual es inválido, la modalidad no se admite o los campos fallan.
+ */
 export function validatePricingForUpdate(current, patch) {
   const details = [];
   const state = current && typeof current === 'object' && !Array.isArray(current) ? current : {};
@@ -321,9 +517,27 @@ export function validatePricingForUpdate(current, patch) {
   return pricing;
 }
 
+// IMPORTANTE: el valor se normaliza antes de validarse (ADR-030 y ADR-037).
+// Sin esa normalización, un mismo código con otro caso o composición Unicode
+// dejaría de reconocerse como el identificador del producto.
+/**
+ * Acepta `null`/ausencia como "sin código" y, si se informa, normaliza y
+ * verifica el formato del barcode antes de devolverlo.
+ *
+ * @param {unknown} value Código recibido.
+ * @param {Array} [details] Lista de errores.
+ * @param {string} [field] Nombre del campo para el detalle.
+ * @returns {string|null|undefined} Código normalizado, `null` si no hay, o `undefined` si es inválido.
+ */
 export function validateBarcode(value, details = [], field = 'barcode') {
+  // ADR-037: ausencia y null son el mismo estado "sin código"; la cadena vacía
+  // y los tipos inválidos siguen siendo rechazados por el formato de ADR-030.
+  if (value === null || value === undefined) {
+    return null;
+  }
+
   if (typeof value !== 'string') {
-    push(details, field, 'El barcode es obligatorio y debe ser una cadena de texto');
+    push(details, field, 'El barcode debe ser una cadena de texto o null');
     return undefined;
   }
 
@@ -336,10 +550,33 @@ export function validateBarcode(value, details = [], field = 'barcode') {
   return normalized;
 }
 
+// IMPORTANTE: `expectedVersion` es el control optimista del PATCH (ADR-004).
+// Solo con un entero positivo el servicio puede comparar la versión esperada
+// con la persistida y rechazar escrituras sobre datos obsoletos.
+/**
+ * Valida la versión esperada del parche como entero seguro mayor o igual a uno.
+ *
+ * @param {unknown} value Versión recibida.
+ * @param {Array} [details] Lista de errores.
+ * @param {string} [field] Nombre del campo para el detalle.
+ * @returns {number|undefined} La versión válida o `undefined` si falló.
+ */
 export function validateExpectedVersion(value, details = [], field = 'expectedVersion') {
   return validateSafeCount(value, field, details, { min: 1 });
 }
 
+// IMPORTANTE: revisiones, `version` y timestamps son campos técnicos (ADR-002, ADR-004 y ADR-033).
+// Aceptarlos del cliente permitiría forzar el control de concurrencia o falsear auditorías.
+/**
+ * Rechaza las claves no permitidas, con mensajes específicos para campos
+ * protegidos como `stock`, `isActive` y los campos técnicos.
+ *
+ * @param {Object} source Cuerpo recibido.
+ * @param {string[]} allowed Campos admitidos en esta operación.
+ * @param {Array} details Lista de errores.
+ * @param {string} message Mensaje por defecto para campos desconocidos.
+ * @returns {void}
+ */
 export function rejectProductFields(source, allowed, details, message) {
   for (const key of Object.keys(source)) {
     if (allowed.includes(key)) {
@@ -354,6 +591,13 @@ export function rejectProductFields(source, allowed, details, message) {
  * DTO base de alta de ADR-036. Devuelve los cuatro campos comerciales con sus
  * defaults; no valida precios, barcode ni relaciones, que se componen en el
  * validador integral del siguiente incremento.
+ *
+ * Aplica cero en `stock` y `minStock` y cadena vacía en `description` cuando se
+ * omiten; los errores se acumulan y se lanzan en un solo sobre.
+ *
+ * @param {unknown} body Cuerpo JSON recibido.
+ * @returns {Object} DTO base con `name`, `description`, `stock` y `minStock`.
+ * @throws {validationError} Si alguno de los campos comerciales es inválido.
  */
 export function validateCreateProductBase(body) {
   const details = [];
@@ -421,10 +665,26 @@ const PRICING_FIELDS = ['pricingMode', 'costPriceCents', 'profitPercentage', 'sa
 
 const STATUS_FIELDS = ['expectedVersion', 'isActive'];
 
+/**
+ * Devuelve el cuerpo como objeto cuando es un JSON objeto no arreglo; si no,
+ * entrega un objeto vacío para que fallen los campos obligatorios.
+ *
+ * @param {unknown} value Cuerpo recibido.
+ * @returns {Object} El cuerpo o `{}`.
+ */
 function asObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
 
+/**
+ * Verifica que el identificador sea una cadena hexadecimal de 24 caracteres,
+ * sin comprobar que exista en la base de datos.
+ *
+ * @param {unknown} value Identificador recibido.
+ * @param {string} field Campo para el detalle de error.
+ * @param {Array} details Lista de errores.
+ * @returns {string|undefined} El identificador válido o `undefined` si no cumple el formato.
+ */
 export function validateObjectId(value, field, details) {
   if (typeof value !== 'string' || !OBJECT_ID_PATTERN.test(value)) {
     push(details, field, 'El identificador no tiene un formato válido');
@@ -434,6 +694,14 @@ export function validateObjectId(value, field, details) {
   return value;
 }
 
+/**
+ * Exige un booleano JSON y registra un error si el valor es de otro tipo.
+ *
+ * @param {unknown} value Valor recibido.
+ * @param {string} field Campo para el detalle de error.
+ * @param {Array} details Lista de errores.
+ * @returns {boolean|undefined} El booleano o `undefined` si no lo es.
+ */
 export function validateBoolean(value, field, details) {
   if (typeof value !== 'boolean') {
     push(details, field, 'Debe ser un valor booleano');
@@ -443,6 +711,14 @@ export function validateBoolean(value, field, details) {
   return value;
 }
 
+/**
+ * Valida la lista de proveedores como arreglo de ObjectId, descarta duplicados
+ * y devuelve los identificadores válidos en el orden recibido.
+ *
+ * @param {unknown} value Lista recibida.
+ * @param {Array} details Lista de errores.
+ * @returns {string[]|undefined} Identificadores únicos o `undefined` si no es arreglo.
+ */
 export function validateSupplierIds(value, details) {
   if (!Array.isArray(value)) {
     push(details, 'suppliers', 'La lista de proveedores debe ser un arreglo');
@@ -467,7 +743,16 @@ export function validateSupplierIds(value, details) {
   return suppliers;
 }
 
-/** Valora el principal contra la lista final de proveedores. */
+/**
+ * Valora el principal contra la lista final de proveedores: lo exige cuando
+ * hay proveedores, lo fuerza a `null` cuando no los hay y comprueba que
+ * pertenezca a la lista.
+ *
+ * @param {unknown} value Proveedor principal recibido.
+ * @param {string[]} suppliers Lista de proveedores ya validada.
+ * @param {Array} details Lista de errores.
+ * @returns {string|null|undefined} El principal válido, `null` si no hay, o `undefined` si falló.
+ */
 export function normalizePrimarySupplier(value, suppliers, details) {
   if (value === undefined) {
     if (suppliers && suppliers.length > 0) {
@@ -496,6 +781,14 @@ export function normalizePrimarySupplier(value, suppliers, details) {
   return id;
 }
 
+/**
+ * Reúne los errores de precios del alta en los detalles generales; los errores
+ * que no traen detalles de validación se propagan sin alterarlos.
+ *
+ * @param {Object} source Cuerpo recibido.
+ * @param {Array} details Lista general de errores.
+ * @returns {Object|undefined} DTO de precios o `undefined` si falló la validación.
+ */
 function collectPricingIssues(source, details) {
   try {
     return validatePricingForCreate(source);
@@ -508,6 +801,14 @@ function collectPricingIssues(source, details) {
   }
 }
 
+/**
+ * Valida el alta integral del producto: campos comerciales, barcode opcional,
+ * categoría, proveedores, estado y precios, y fija `version` en uno.
+ *
+ * @param {unknown} body Cuerpo JSON recibido.
+ * @returns {Object} DTO completo del producto a crear.
+ * @throws {validationError} Si cualquier campo es inválido o no está permitido.
+ */
 export function validateCreateProduct(body) {
   const details = [];
   const source = asObject(body);
@@ -548,6 +849,14 @@ export function validateCreateProduct(body) {
   };
 }
 
+/**
+ * Valida el parche comercial: exige `expectedVersion`, acepta solo campos
+ * editables y copia los campos de precios sin validarlos en esta función.
+ *
+ * @param {unknown} body Cuerpo JSON recibido.
+ * @returns {Object} Versión esperada y cambios permitidos, incluidos los campos de precios.
+ * @throws {validationError} Si hay campos prohibidos o valores inválidos.
+ */
 export function validateCommercialPatch(body) {
   const details = [];
   const source = asObject(body);
@@ -592,6 +901,13 @@ export function validateCommercialPatch(body) {
   return { expectedVersion, changes };
 }
 
+/**
+ * Valida el cambio de estado: solo admite `expectedVersion` e `isActive`.
+ *
+ * @param {unknown} body Cuerpo JSON recibido.
+ * @returns {Object} Versión esperada y estado solicitado.
+ * @throws {validationError} Si faltan campos, hay campos extra o los valores son inválidos.
+ */
 export function validateStatusPatch(body) {
   const details = [];
   const source = asObject(body);

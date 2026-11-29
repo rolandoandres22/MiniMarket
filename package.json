@@ -10,8 +10,11 @@
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
+    "dev:web": "node scripts/devAll.js",
+    "dev:frontend": "node scripts/serveFrontend.js",
     "seed:admin": "node scripts/seedAdmin.js",
     "db:prepare-entrega": "node scripts/prepareEntregaDb.js",
+    "db:migrate-barcode-index": "node scripts/migrateBarcodeIndex.js",
     "test": "node --test --test-concurrency=1"
   },
   "dependencies": {

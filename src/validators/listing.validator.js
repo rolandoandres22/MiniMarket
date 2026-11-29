@@ -1,5 +1,15 @@
 import { validationError, fieldError } from '../utils/httpError.js';
 
+/**
+ * Convierte un parámetro textual o numérico en entero positivo y, si se indica,
+ * lo acota con un máximo; registra un error en vez de lanzar si no cumple.
+ *
+ * @param {unknown} value Valor crudo del query.
+ * @param {string} field Nombre del parámetro para el detalle.
+ * @param {Array} details Lista de errores por campo.
+ * @param {number} [max] Cota superior admitida, si la hay.
+ * @returns {number|undefined} El entero parseado o `undefined` si es inválido.
+ */
 function parsePositiveInteger(value, field, details, max) {
   const parsed = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
 
@@ -11,6 +21,12 @@ function parsePositiveInteger(value, field, details, max) {
   return parsed;
 }
 
+/**
+ * Lanza el error de validación con los detalles reunidos al validar el listado.
+ *
+ * @param {Array} details Errores por campo acumulados.
+ * @throws {validationError} Siempre, con los detalles recibidos.
+ */
 function fail(details) {
   throw validationError(details);
 }
@@ -19,6 +35,13 @@ function fail(details) {
  * Parámetros compartidos por los dos listados de catálogos (ADR-028).
  * Reutiliza los defaults y límites de `validatePagination` de 02-auth y agrega
  * el filtro booleano textual y la búsqueda `q` de hasta 100 caracteres.
+ *
+ * Normaliza `page` y `limit`, traduce `isActive` desde `"true"`/`"false"` y
+ * recorta `q`; una búsqueda vacía se trata como ausente.
+ *
+ * @param {Object} query Parámetros de consulta recibidos.
+ * @returns {Object} Filtros ya tipados con `page`, `limit` y `isActive`/`q` opcionales.
+ * @throws {validationError} Si algún parámetro es inválido.
  */
 export function validateCatalogListing(query) {
   const details = [];

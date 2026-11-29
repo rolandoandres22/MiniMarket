@@ -9,12 +9,23 @@ const safeInteger = {
 };
 
 const positiveCount = {
+  /**
+   * Acepta cantidades enteras seguras entre 1 y el máximo admitido por el negocio.
+   * Se usa tanto en los renglones de venta como en los deltas de cancelación.
+   * @param {*} value Valor que Mongoose está validando.
+   * @returns {boolean} true si la cantidad es un entero positivo permitido.
+   */
   validator(value) {
     return Number.isSafeInteger(value) && value >= 1 && value <= MAX_COUNT;
   },
   message: `Debe ser un entero seguro entre 1 y ${MAX_COUNT}`
 };
 
+/**
+ * Define un path monetario como entero en centavos dentro del rango permitido.
+ * Centralizar la definición evita repetir la misma regla en totales y subtotales.
+ * @returns {Object} Configuración de campo lista para Mongoose.
+ */
 function moneyCents() {
   return {
     type: Number,
@@ -25,12 +36,17 @@ function moneyCents() {
   };
 }
 
+// IMPORTANTE: renglones, descuento y snapshot del negocio se copian al vender en
+// lugar de referenciar el catálogo, para que cambios futuros no alteren la venta
+// histórica. `acceptedNegativeStock` deja constancia de los saldos negativos.
 /** Renglón embebido: snapshot de producto, sin referencia mutable al catálogo. */
 const saleItemSchema = new Schema(
   {
     productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
     name: { type: String, required: true },
-    barcode: { type: String, required: true },
+    // ADR-037: snapshot histórico; los productos sin código se venden con
+    // `barcode: null`. Los strings ya persistidos se conservan sin normalizar.
+    barcode: { type: String, default: null },
     quantity: { type: Number, required: true, validate: positiveCount },
     unitPriceCents: moneyCents(),
     subtotalCents: moneyCents()
@@ -115,6 +131,14 @@ const saleSchema = new Schema(
     timestamps: true,
     toJSON: {
       virtuals: true,
+      /**
+       * Genera el JSON de la venta sin `_id`, `__v` ni auditoría de confirmación.
+       * `confirmation` guarda revisiones y huellas técnicas que no corresponden
+       * al comprobante público de la operación.
+       * @param {import('mongoose').Document} doc Documento original de Mongoose.
+       * @param {Object} ret Representación plana que se va a serializar.
+       * @returns {Object} La representación pública de la venta.
+       */
       transform(doc, ret) {
         ret.id = doc._id.toString();
         delete ret._id;

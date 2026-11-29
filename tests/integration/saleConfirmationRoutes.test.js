@@ -611,7 +611,7 @@ if (!AVAILABLE) {
       assertError(responses.revoked, 'UNAUTHORIZED');
     });
 
-    test('sin listado ni ticket; el detalle responde 404 para un id inexistente', async () => {
+    test('listado general vigente; detalle y ticket responden 404 para un id inexistente', async () => {
       const seller = await login('seller');
       const app = buildAuthApp();
 
@@ -622,7 +622,15 @@ if (!AVAILABLE) {
         ticket: await request(app).get(`${SALES_PATH}/${A}/ticket`).set(seller.readOnly)
       }));
 
-      for (const key of ['list', 'detail', 'ticket']) {
+      // D32: el seller consulta el listado general, sin ampliar su acceso al detalle ajeno.
+      assert.equal(responses.list.status, 200);
+      assert.deepEqual(Object.keys(responses.list.body).sort(), [
+        'items', 'limit', 'page', 'total', 'totalPages'
+      ]);
+      assert.deepEqual(responses.list.body.items, []);
+      assert.equal(responses.list.body.total, 0);
+
+      for (const key of ['detail', 'ticket']) {
         assert.equal(responses[key].status, 404, key);
         assertError(responses[key], 'NOT_FOUND');
       }

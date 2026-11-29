@@ -4,6 +4,18 @@ const ALLOWED_PARAMS = ['page', 'limit'];
 const MAX_LIMIT = 100;
 const CANONICAL_INTEGER = /^[1-9]\d*$/;
 
+/**
+ * Convierte `page` o `limit` en entero positivo seguro y acotado por `max`.
+ * El parámetro ausente recibe el default; uno repetido o no canónico se informa.
+ *
+ * @param {Object} source Query original del listado de ventas.
+ * @param {string} field Nombre del parámetro leído de `source[field]`.
+ * @param {Array} details Lista donde se acumulan los errores de campo.
+ * @param {Object} options Reglas de conversión.
+ * @param {number} options.defaultValue Valor usado si no se informa.
+ * @param {number} [options.max] Tope máximo opcional del entero.
+ * @returns {number|undefined} Entero normalizado, default o `undefined` si falló.
+ */
 function parseIntegerParam(source, field, details, { defaultValue, max }) {
   const value = source[field];
   if (value === undefined) {
@@ -47,6 +59,10 @@ function parseIntegerParam(source, field, details, { defaultValue, max }) {
  * D32: parámetros exactos de `GET /api/sales`. Solo `page` y `limit`;
  * cualquier otro nombre se rechaza para no convertir filtros no acordados en
  * búsquedas silenciosas. Defaults y límites reutilizan ADR-028/ADR-034.
+ *
+ * @param {Object} query Parámetros crudos de la query de ventas.
+ * @returns {{page: number, limit: number}} Paginación validada.
+ * @throws {HttpError} Si hay parámetros no admitidos o paginación inválida.
  */
 export function validateSaleListing(query) {
   const details = [];

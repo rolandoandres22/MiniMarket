@@ -2,10 +2,24 @@ import { HttpError } from '../utils/httpError.js';
 
 const DAY_FORMAT = { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'UTC' } };
 
+/**
+ * Construye el error interno (500) para resultados de agregación inconsistentes.
+ *
+ * @param {string} message - Descripción del resultado inválido.
+ * @returns {HttpError} Error `INTERNAL_ERROR` listo para lanzarse.
+ */
 function internal(message) {
   return new HttpError(500, 'INTERNAL_ERROR', message);
 }
 
+/**
+ * Valida que un valor proveniente de una agregación sea un entero no negativo.
+ *
+ * @param {*} value - Valor agregado por MongoDB.
+ * @param {string} field - Campo de origen, usado en el mensaje de error.
+ * @returns {number} El valor validado.
+ * @throws {HttpError} 500 si el valor no es entero seguro o es negativo.
+ */
 function safeInteger(value, field) {
   if (!Number.isSafeInteger(value) || value < 0) {
     throw internal(`Dato agregado inválido: ${field}`);
@@ -13,6 +27,13 @@ function safeInteger(value, field) {
   return value;
 }
 
+/**
+ * Verifica que el rango de fechas y la paginación internos sean utilizables.
+ *
+ * @param {object} [query] - Parámetros ya normalizados por el validador HTTP.
+ * @returns {{from: Date, to: Date, fromLabel: *, toLabel: *, page: number, limit: number}} Rango y paginación validados, con sus etiquetas originales.
+ * @throws {HttpError} 500 si fechas, página o límite son inválidos.
+ */
 function parseQuery(query) {
   const { from, to, fromLabel, toLabel, page, limit } = query ?? {};
   if (
@@ -31,8 +52,23 @@ function parseQuery(query) {
   return { from, to, fromLabel, toLabel, page, limit };
 }
 
+/**
+ * Construye la agregación de ventas confirmadas del rango con cuatro facetas:
+ * resumen global, totales diarios, cantidad de días y días paginados.
+ * Todas comparten el mismo `$match` inicial.
+ *
+ * @param {object} options - Parámetros internos validados.
+ * @param {Date} options.from - Límite inferior inclusivo del rango.
+ * @param {Date} options.to - Límite superior exclusivo del rango.
+ * @param {number} options.page - Página solicitada.
+ * @param {number} options.limit - Cantidad de días por página.
+ * @returns {Array<object>} Etapas de la agregación de MongoDB.
+ */
 function buildPipeline({ from, to, page, limit }) {
   // Las cuatro facetas comparten exactamente el mismo `$match` inicial.
+  // IMPORTANTE: los importes se suman desde `totalCents`, guardado en cada
+  // venta confirmada. No se recalculan con precios actuales: un cambio en el
+  // catálogo o en la configuración no debe alterar las ventas históricas.
   return [
     {
       $match: {
@@ -88,12 +124,25 @@ function buildPipeline({ from, to, page, limit }) {
 /**
  * Reporte de ventas de solo lectura. La paginación afecta solo a `items`:
  * `summary` y `total` se calculan sobre todas las ventas confirmadas del rango.
+ *
+ * @param {object} options - Dependencias del servicio.
+ * @param {*} options.SaleModel - Modelo de ventas con soporte de `aggregate`.
+ * @returns {{getSalesReport: Function}} Servicio de consulta del reporte.
+ * @throws {TypeError} si `SaleModel` no puede agregar.
  */
 export function createReportSalesService({ SaleModel } = {}) {
   if (!SaleModel || typeof SaleModel.aggregate !== 'function') {
     throw new TypeError('createReportSalesService requiere SaleModel con aggregate');
   }
 
+  /**
+   * Ejecuta la agregación, comprueba que el resumen global coincida con la suma
+   * de los totales diarios y pagina solo las filas de días.
+   *
+   * @param {object} query - Parámetros internos ya validados.
+   * @returns {Promise<{summary: object, items: Array, page: number, limit: number, total: number, totalPages: number}>} Reporte de ventas del rango.
+   * @throws {HttpError} 500 si la agregación devuelve datos inválidos o incoherentes.
+   */
   async function getSalesReport(query) {
     const parsed = parseQuery(query);
     const pipeline = buildPipeline(parsed);

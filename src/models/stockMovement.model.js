@@ -63,6 +63,13 @@ const stockMovementSchema = new Schema(
     timestamps: false,
     toJSON: {
       virtuals: true,
+      /**
+       * Serializa el movimiento con `id` público y sin metadatos internos.
+       * Mantiene `previousStock` y `newStock` para que el historial sea auditable.
+       * @param {import('mongoose').Document} doc Documento original de Mongoose.
+       * @param {Object} ret Representación plana que se va a serializar.
+       * @returns {Object} La representación plana del movimiento.
+       */
       transform(doc, ret) {
         ret.id = doc._id.toString();
         delete ret._id;

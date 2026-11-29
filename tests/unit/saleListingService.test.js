@@ -8,6 +8,9 @@ import { createTicketController } from '../../src/controllers/ticket.controller.
 const ID = '507f1f77bcf86cd799439099';
 const SELLER = '507f1f77bcf86cd799439088';
 const OTHER_SELLER = '507f1f77bcf86cd799439089';
+const ADMIN_VIEWER = { role: 'admin' };
+const SELLER_VIEWER = { id: SELLER, role: 'seller' };
+const OTHER_VIEWER = { id: OTHER_SELLER, role: 'seller' };
 const PRODUCT = '507f1f77bcf86cd799439011';
 const AT = new Date('2026-11-27T10:00:00.000Z');
 const ISO = AT.toISOString();
@@ -79,7 +82,7 @@ test('D32-04: la proyección es allowlist y la respuesta solo publica campos pú
   const model = makeModel([saleDoc()]);
   const service = createSaleListingService({ SaleModel: model });
 
-  const result = await service.list({ page: 1, limit: 20 });
+  const result = await service.list({ page: 1, limit: 20, viewer: ADMIN_VIEWER });
 
   assert.deepEqual(Object.keys(result).sort(), ['items', 'limit', 'page', 'total', 'totalPages']);
   assert.deepEqual(result, {
@@ -144,7 +147,7 @@ test('D32-04: se reutiliza toJSON cuando el documento lo expone', async () => {
   };
   const service = createSaleListingService({ SaleModel: makeModel([withToJSON]) });
 
-  const result = await service.list({ page: 1, limit: 20 });
+  const result = await service.list({ page: 1, limit: 20, viewer: ADMIN_VIEWER });
 
   assert.equal(result.items[0].id, ID);
   assert.equal(result.items[0].saleNumber, 'S-000000000001');
@@ -165,7 +168,7 @@ test('D32-04: la auditoría de cancelación se publica sin campos internos', asy
   });
   const service = createSaleListingService({ SaleModel: makeModel([document]) });
 
-  const result = await service.list({ page: 1, limit: 20 });
+  const result = await service.list({ page: 1, limit: 20, viewer: ADMIN_VIEWER });
 
   assert.deepEqual(result.items[0].cancellation, {
     userId: OTHER_SELLER,
@@ -181,7 +184,7 @@ test('D32-05: paginación, orden descendente y página posterior a la última', 
   const model = makeModel([saleDoc(), saleDoc()], { total: 5 });
   const service = createSaleListingService({ SaleModel: model });
 
-  const second = await service.list({ page: 2, limit: 2 });
+  const second = await service.list({ page: 2, limit: 2, viewer: ADMIN_VIEWER });
   assert.equal(second.items.length, 2);
   assert.ok(second.items.every((item) => item.id === ID && item.saleNumber === 'S-000000000001'));
   assert.equal(second.page, 2);
@@ -191,7 +194,7 @@ test('D32-05: paginación, orden descendente y página posterior a la última', 
   assert.equal(model.calls.find[0].skip, 2);
   assert.equal(model.calls.find[0].limit, 2);
 
-  const beyond = await service.list({ page: 4, limit: 2 });
+  const beyond = await service.list({ page: 4, limit: 2, viewer: ADMIN_VIEWER });
   assert.deepEqual(beyond, { items: [], page: 4, limit: 2, total: 5, totalPages: 3 });
   assert.equal(model.calls.find.length, 1, 'una página posterior no consulta documentos');
 });
@@ -200,7 +203,7 @@ test('D32-05: total cero produce envelope vacío sin consultar documentos', asyn
   const model = makeModel([], { total: 0 });
   const service = createSaleListingService({ SaleModel: model });
 
-  assert.deepEqual(await service.list({ page: 1, limit: 20 }), {
+  assert.deepEqual(await service.list({ page: 1, limit: 20, viewer: ADMIN_VIEWER }), {
     items: [],
     page: 1,
     limit: 20,
@@ -259,8 +262,8 @@ test('D32-07: el listado es general, pero detalle, ticket y cancelación siguen 
   const listing = createSaleListingService({
     SaleModel: makeModel([foreignSale], { total: 1 })
   });
-  const list = await listing.list({ page: 1, limit: 20 });
-  assert.equal(list.items[0].sellerId, OTHER_SELLER, 'seller ve el listado general');
+  const list = await listing.list({ page: 1, limit: 20, viewer: ADMIN_VIEWER });
+  assert.equal(list.items[0].sellerId, OTHER_SELLER, 'admin conserva el listado general');
 
   await assert.rejects(
     () => saleQueryService.getById({ saleId: ID, userId: SELLER, role: 'seller' }),
@@ -296,4 +299,45 @@ test('D32-07: el listado es general, pero detalle, ticket y cancelación siguen 
     }),
     forbiddenFailure
   );
+});
+
+test('ADR-038: seller A y seller B solo consultan sus propias ventas', async () => {
+  const modelA = makeModel([saleDoc()], { total: 1 });
+  const listA = await createSaleListingService({ SaleModel: modelA }).list({
+    page: 1,
+    limit: 20,
+    viewer: SELLER_VIEWER
+  });
+  assert.equal(listA.total, 1);
+  assert.deepEqual(modelA.calls.count, [{ sellerId: SELLER }]);
+  assert.deepEqual(modelA.calls.find[0].filter, { sellerId: SELLER });
+
+  const modelB = makeModel([saleDoc({ sellerId: OTHER_SELLER })], { total: 3 });
+  const listB = await createSaleListingService({ SaleModel: modelB }).list({
+    page: 1,
+    limit: 20,
+    viewer: OTHER_VIEWER
+  });
+  assert.equal(listB.total, 3);
+  assert.deepEqual(modelB.calls.count, [{ sellerId: OTHER_SELLER }]);
+  assert.deepEqual(modelB.calls.find[0].filter, { sellerId: OTHER_SELLER });
+
+  const adminModel = makeModel([saleDoc()], { total: 4 });
+  await createSaleListingService({ SaleModel: adminModel }).list({
+    page: 1,
+    limit: 20,
+    viewer: ADMIN_VIEWER
+  });
+  assert.deepEqual(adminModel.calls.count, [{}]);
+  assert.deepEqual(adminModel.calls.find[0].filter, {});
+});
+
+test('ADR-038: un seller sin identidad o con rol inválido no consulta ventas', async () => {
+  const service = createSaleListingService({ SaleModel: makeModel([]) });
+  for (const viewer of [undefined, {}, { role: 'seller' }, { id: SELLER, role: 'viewer' }]) {
+    await assert.rejects(
+      () => service.list({ page: 1, limit: 20, viewer }),
+      (error) => error.status === 500 && error.code === 'INTERNAL_ERROR'
+    );
+  }
 });

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  validateProductBarcodeSearch,
   validateProductListing,
   validateProductSearch
 } from '../../src/validators/productListing.validator.js';
@@ -94,4 +95,53 @@ test('isActive, categoryId y supplierId inválidos dan detalle por campo', async
   await fields(Promise.resolve().then(() => validateProductListing({ isActive: 'TRUE' })));
   await fields(Promise.resolve().then(() => validateProductListing({ categoryId: 'no-object-id' })));
   await fields(Promise.resolve().then(() => validateProductListing({ supplierId: '123' })));
+});
+
+test('búsqueda por barcode normaliza y reutiliza filtros y paginación', () => {
+  assert.deepEqual(validateProductBarcodeSearch({ barcode: ' ab-1 ' }), {
+    page: 1,
+    limit: 20,
+    categoryId: undefined,
+    supplierId: undefined,
+    isActive: undefined,
+    q: undefined,
+    barcode: 'AB-1'
+  });
+
+  assert.deepEqual(
+    validateProductBarcodeSearch({
+      barcode: '000123',
+      page: '2',
+      limit: '100',
+      categoryId: CATEGORY_ID,
+      supplierId: SUPPLIER_ID,
+      isActive: 'false'
+    }),
+    {
+      page: 2,
+      limit: 100,
+      categoryId: CATEGORY_ID,
+      supplierId: SUPPLIER_ID,
+      isActive: false,
+      q: undefined,
+      barcode: '000123'
+    }
+  );
+});
+
+test('búsqueda por barcode rechaza q, ausente, vacío, inválido, repetido y desconocido', async () => {
+  await fields(Promise.resolve().then(() => validateProductBarcodeSearch({})));
+  await fields(Promise.resolve().then(() => validateProductBarcodeSearch({ barcode: '   ' })));
+  await fields(Promise.resolve().then(() => validateProductBarcodeSearch({ barcode: 'AB CD' })));
+  await fields(Promise.resolve().then(() => validateProductBarcodeSearch({ barcode: 'AB-É' })));
+  await fields(Promise.resolve().then(() => validateProductBarcodeSearch({ barcode: 'x'.repeat(65) })));
+  await fields(Promise.resolve().then(() => validateProductBarcodeSearch({ barcode: 123 })));
+  await fields(Promise.resolve().then(() => validateProductBarcodeSearch({ barcode: ['A', 'B'] })));
+  await fields(Promise.resolve().then(() => validateProductBarcodeSearch({ barcode: 'AB-1', q: 'lact' })));
+  await fields(Promise.resolve().then(() => validateProductBarcodeSearch({ barcode: 'AB-1', minPrice: '1' })));
+});
+
+test('barcode no se admite en el listado ni en la búsqueda por nombre', async () => {
+  await fields(Promise.resolve().then(() => validateProductListing({ barcode: 'AB-1' })));
+  await fields(Promise.resolve().then(() => validateProductSearch({ q: 'lact', barcode: 'AB-1' })));
 });

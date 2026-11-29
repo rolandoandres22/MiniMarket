@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createProductService } from '../../src/services/productService.js';
+import { buildProductFilter, createProductService } from '../../src/services/productService.js';
 
 const PRODUCT_ID = '507f1f77bcf86cd799439011';
 const CATEGORY_ID = '507f1f77bcf86cd799439021';
@@ -206,6 +206,55 @@ test('search aplica q solo sobre name con regex escapada e insensible a mayúscu
   assert.deepEqual(calls.count[0], {
     name: { $regex: 'a\\.b\\*c', $options: 'i' }
   });
+  assert.deepEqual(calls.writes, []);
+});
+
+test('buildProductFilter ancla y escapa el prefijo de barcode', () => {
+  assert.deepEqual(buildProductFilter({ barcode: 'ab-1' }), {
+    barcodeNormalized: { $regex: '^ab-1' }
+  });
+  assert.deepEqual(buildProductFilter({ barcode: 'a.b*c' }), {
+    barcodeNormalized: { $regex: '^a\\.b\\*c' }
+  });
+});
+
+test('searchByBarcode usa prefijo normalizado, envelope completo y paginación sin escrituras', async () => {
+  const { service, calls, queryCalls } = makeQueryService({
+    items: [publicProduct()],
+    total: 250
+  });
+
+  const result = await service.searchByBarcode({
+    page: 2,
+    limit: 100,
+    barcode: ' ab-1 ',
+    isActive: false
+  });
+
+  assert.equal(result.page, 2);
+  assert.equal(result.limit, 100);
+  assert.equal(result.total, 250);
+  assert.equal(result.totalPages, 3);
+  assert.equal(result.items.length, 1);
+  assert.deepEqual(calls.count[0], {
+    isActive: false,
+    barcodeNormalized: { $regex: '^AB-1' }
+  });
+  assert.deepEqual(calls.find[0], calls.count[0]);
+  assert.deepEqual(queryCalls.filter((call) => call.method === 'skip').map((call) => call.value), [100]);
+  assert.deepEqual(calls.writes, []);
+});
+
+test('searchByBarcode rechaza un código inválido sin consultar ni escribir', async () => {
+  const { service, calls } = makeQueryService();
+
+  await assert.rejects(service.searchByBarcode({ barcode: 'AB CD' }), (error) => {
+    assert.equal(error.status, 400);
+    assert.equal(error.details[0].field, 'barcode');
+    return true;
+  });
+  assert.deepEqual(calls.count, []);
+  assert.deepEqual(calls.find, []);
   assert.deepEqual(calls.writes, []);
 });
 

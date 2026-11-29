@@ -989,40 +989,88 @@ if (!AVAILABLE) {
     });
 
     describe('D7: verificación focalizada de escenarios parciales', () => {
-      test('#83: barcode ausente, null o número da 400 con detalle y sin escrituras', async () => {
+      test('#83: ADR-037, barcode ausente o null crea con barcode null; número da 400', async () => {
         const { auth } = await login('seller');
         const seed = await seedBaseline();
         const app = buildAuthApp();
-        const countBefore = await ProductModel.countDocuments({});
         const guardBefore = (await CategoryModel.findById(seed.category._id).lean()).guardRevision ?? 0;
         const movementsBefore = await StockMovementModel.countDocuments({});
 
         const base = {
-          name: 'Producto con barcode inválido',
+          name: 'Producto sin código',
           categoryId: String(seed.category._id),
           pricingMode: 'MANUAL',
           salePriceCents: 1500,
           stock: 0,
           minStock: 0
         };
-        const variants = [
-          { label: 'ausente', body: { ...base } },
-          { label: 'null', body: { ...base, barcode: null } },
-          { label: 'número', body: { ...base, barcode: 123 } }
-        ];
 
-        for (const variant of variants) {
-          const response = await request(app).post('/api/products').set(auth).send(variant.body);
-          assert.equal(response.status, 400, variant.label);
-          assertErrorEnvelope(response, 'VALIDATION_ERROR', 'barcode');
+        for (const body of [{ ...base }, { ...base, barcode: null }]) {
+          const response = await request(app).post('/api/products').set(auth).send(body);
+          assert.equal(response.status, 201);
+          assert.equal(response.body.barcode, null);
+          assert.ok(response.body.id);
+          assert.equal(response.body.barcodeNormalized, undefined);
+          assert.equal(response.body.salePriceCents, 1500);
+          assert.equal(
+            (await ProductModel.findById(response.body.id).lean()).barcodeNormalized,
+            null
+          );
         }
 
-        assert.equal(await ProductModel.countDocuments({}), countBefore);
+        // Varios productos sin código conviven: el índice global viejo ya no aplica.
+        const listed = await request(app).get('/api/products?limit=100').set(auth);
+        assert.equal(listed.status, 200);
+        assert.ok(
+          listed.body.items.filter((item) => item.barcode === null).length >= 2
+        );
+
+        const invalid = await request(app)
+          .post('/api/products')
+          .set(auth)
+          .send({ ...base, name: 'Producto con barcode inválido', barcode: 123 });
+        assert.equal(invalid.status, 400);
+        assertErrorEnvelope(invalid, 'VALIDATION_ERROR', 'barcode');
+
+        // Dos altas exitosas incrementan la guardia de categoría (ADR-032);
+        // la solicitud inválida no llega a escribir y no hay movimientos.
         assert.equal(
           (await CategoryModel.findById(seed.category._id).lean()).guardRevision ?? 0,
-          guardBefore
+          guardBefore + 2
         );
         assert.equal(await StockMovementModel.countDocuments({}), movementsBefore);
+      });
+
+      test('ADR-037: búsqueda por nombre incluye productos sin código y el código exacto sigue funcionando', async () => {
+        const { readOnly } = await login('seller');
+        const seed = await seedBaseline();
+        const app = buildAuthApp();
+        const noCode = await ProductModel.create({
+          name: 'Banana sin código',
+          barcode: null,
+          stock: 1,
+          minStock: 0,
+          categoryId: seed.category._id,
+          suppliers: [],
+          primarySupplier: null,
+          pricingMode: 'MANUAL',
+          salePriceCents: 900,
+          isActive: true
+        });
+
+        const searched = await request(app)
+          .get('/api/products/search?q=Banana')
+          .set(readOnly);
+        assert.equal(searched.status, 200);
+        assert.equal(searched.body.total, 1);
+        assert.equal(searched.body.items[0].id, String(noCode._id));
+        assert.equal(searched.body.items[0].barcode, null);
+
+        const exact = await request(app)
+          .get('/api/products/barcode/LECHE-1')
+          .set(readOnly);
+        assert.equal(exact.status, 200);
+        assert.equal(exact.body.id, seed.older.id);
       });
 
       test('#93: búsqueda exacta de "000123" devuelve solo el producto con ceros', async () => {

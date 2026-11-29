@@ -548,6 +548,23 @@ test('I4.10 confirmación válida persiste venta, contador, stock y snapshot en 
   assert.deepEqual(deps.calls.recordUpdates[0].update.$set.resultBody, result.body);
 });
 
+test('ADR-037: la confirmación persiste snapshot con barcode null y no altera el histórico con código', async () => {
+  const products = [
+    { ...makeProducts()[0], barcode: null },
+    (({ barcode, ...rest }) => rest)(makeProducts()[1])
+  ];
+  const dto = baseDto();
+  const token = makeToken({ products, dto });
+  const deps = makeDeps({ products });
+
+  const result = await confirmWith(deps, { dto, token });
+
+  assert.equal(result.status, 201);
+  assert.deepEqual(result.body.items.map((item) => item.barcode), [null, null]);
+  assert.deepEqual(deps.calls.saleConstructs[0].items.map((item) => item.barcode), [null, null]);
+  assert.equal(deps.calls.saleSaves.length, 1);
+});
+
 test('I4.11 negativo aceptado: la bandera firmada debe coincidir con el saldo recalculado', async () => {
   const negativeProducts = makeProducts().map((product) =>
     product._id === A ? { ...product, stock: 1 } : product

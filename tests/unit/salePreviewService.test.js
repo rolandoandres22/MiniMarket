@@ -306,3 +306,19 @@ test('límites monetarios y desbordamiento de saldo se rechazan sin escrituras',
 
   assert.deepEqual([...priced.writeCalls, ...discounted.writeCalls, ...corrupt.writeCalls], []);
 });
+
+test('ADR-037: el preview conserva barcode null para productos sin código', async () => {
+  const noCode = product(A, { barcode: null });
+  const absent = (({ barcode, ...rest }) => rest)(product(B));
+  const { service, writeCalls } = serviceFor([noCode, absent]);
+
+  const result = await service.preview({
+    ...dto({ items: [{ productId: A, quantity: 1 }, { productId: B, quantity: 2 }], acceptsNegativeStock: false }),
+    userId: USER_ID
+  });
+
+  assert.equal(result.items[0].barcode, null);
+  assert.equal(result.items[1].barcode, null);
+  assert.equal(JSON.stringify(result).includes('"barcode":null'), true);
+  assert.deepEqual(writeCalls, []);
+});

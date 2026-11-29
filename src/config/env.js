@@ -17,6 +17,11 @@ export const MIN_JWT_SECRET_LENGTH = 32;
  * nunca los valores recibidos, para no filtrar secretos.
  */
 export class ConfigError extends Error {
+  /**
+   * Guarda la lista de mensajes de validación y fija un nombre estable para el
+   * error. Llama a `Error` con un texto genérico para no exponer valores.
+   * @param {string[]} messages Descripciones de las variables o reglas inválidas.
+   */
   constructor(messages) {
     super('Configuración inválida');
     this.name = 'ConfigError';
@@ -24,6 +29,14 @@ export class ConfigError extends Error {
   }
 }
 
+/**
+ * Convierte el puerto recibido a entero y valida que esté entre 1 y 65535.
+ * Con un valor ausente o vacío aplica el puerto por defecto; si es inválido
+ * agrega un mensaje a `errors` y devuelve `undefined`.
+ * @param {unknown} rawValue Valor crudo de `PORT`.
+ * @param {string[]} errors Arreglo donde se acumulan los mensajes de error.
+ * @returns {number|undefined} Puerto válido, el valor por defecto o `undefined`.
+ */
 function parsePort(rawValue, errors) {
   if (rawValue === undefined || rawValue === '') {
     return DEFAULT_PORT;
@@ -38,6 +51,15 @@ function parsePort(rawValue, errors) {
   return port;
 }
 
+/**
+ * Interpreta un entero positivo y recurre al valor por defecto cuando falta o
+ * no es válido. El nombre se usa para construir el mensaje de error.
+ * @param {unknown} rawValue Valor crudo de la variable de entorno.
+ * @param {number} fallback Valor a usar cuando la variable está ausente.
+ * @param {string} name Nombre de la variable para el mensaje de error.
+ * @param {string[]} errors Arreglo donde se acumulan los mensajes de error.
+ * @returns {number} El entero positivo validado o `fallback`.
+ */
 function parsePositiveInteger(rawValue, fallback, name, errors) {
   if (rawValue === undefined || rawValue === '') {
     return fallback;
@@ -56,6 +78,10 @@ function parsePositiveInteger(rawValue, fallback, name, errors) {
  * Acepta solo `false` o una lista explícita de IP/CIDR del proxy inverso.
  * Rechaza `true` y los saltos numéricos: sin una topología verificada,
  * cualquiera de los dos permite que un cliente suplante `X-Forwarded-For`.
+ * Valida cada entrada con `isIP`, quita duplicados y congela la lista final.
+ * @param {unknown} rawValue Valor crudo de `TRUST_PROXY`.
+ * @param {string[]} errors Arreglo donde se acumulan los mensajes de error.
+ * @returns {false|string[]} `false` o la lista inmutable de IP/CIDR confiables.
  */
 function parseTrustProxy(rawValue, errors) {
   if (rawValue === undefined || rawValue === '') {
@@ -72,6 +98,9 @@ function parseTrustProxy(rawValue, errors) {
     return false;
   }
 
+  // IMPORTANTE: Ante un valor ambiguo se elige no confiar en ningún proxy.
+  // IMPORTANTE: Ese fail-closed evita que una X-Forwarded-For falsa altere el
+  // IMPORTANTE: origen que consultan el rate limit y el logging de solicitudes.
   if (value === 'true') {
     errors.push('TRUST_PROXY=true no está permitido; use una lista explícita de IP/CIDR confiables.');
     return false;
@@ -125,6 +154,17 @@ function parseTrustProxy(rawValue, errors) {
   return Object.freeze([...new Set(trusted)]);
 }
 
+/**
+ * Recorta y valida un texto opcional aplicando el límite de longitud y el
+ * patrón recibidos. Los valores ausentes o vacíos se normalizan a `''`.
+ * @param {unknown} rawValue Valor crudo de la variable.
+ * @param {string} name Nombre de la variable para el mensaje de error.
+ * @param {string[]} errors Arreglo donde se acumulan los mensajes de error.
+ * @param {object} [options] Opciones de validación.
+ * @param {number} [options.maxLength=254] Cantidad máxima de caracteres.
+ * @param {RegExp} [options.pattern] Patrón que debe cumplir el texto.
+ * @returns {string} Texto normalizado o cadena vacía.
+ */
 function parseOptionalText(rawValue, name, errors, { maxLength = 254, pattern } = {}) {
   if (rawValue === undefined || rawValue === '') {
     return '';
@@ -153,6 +193,13 @@ function parseOptionalText(rawValue, name, errors, { maxLength = 254, pattern } 
   return value;
 }
 
+/**
+ * Valida la contraseña del administrador inicial midiendo su tamaño en bytes
+ * UTF-8, porque bcryptjs admite entre 8 y 72 bytes y no entre 8 y 72 caracteres.
+ * @param {unknown} rawValue Valor crudo de `SEED_ADMIN_PASSWORD`.
+ * @param {string[]} errors Arreglo donde se acumulan los mensajes de error.
+ * @returns {string} La contraseña tal cual o cadena vacía si no es válida.
+ */
 function parseSeedPassword(rawValue, errors) {
   if (rawValue === undefined || rawValue === '') {
     return '';
@@ -172,6 +219,14 @@ function parseSeedPassword(rawValue, errors) {
   return rawValue;
 }
 
+/**
+ * Convierte la lista separada por comas en orígenes absolutos http(s), sin
+ * comodines ni barras finales, y elimina repetidos. Cada problema se acumula
+ * en `errors` sin descartar los orígenes válidos restantes.
+ * @param {unknown} rawValue Valor crudo de `CORS_ORIGINS`.
+ * @param {string[]} errors Arreglo donde se acumulan los mensajes de error.
+ * @returns {string[]} Lista de orígenes aceptados, posiblemente vacía.
+ */
 function parseCorsOrigins(rawValue, errors) {
   if (rawValue === undefined || rawValue.trim() === '') {
     return [];
@@ -215,6 +270,10 @@ function parseCorsOrigins(rawValue, errors) {
 /**
  * Valida y normaliza la configuración a partir de un objeto de entorno.
  * Es una función pura: no lee process.env ni imprime valores.
+ * Reúne todos los problemas antes de fallar y devuelve un objeto congelado.
+ * @param {object} [rawEnv={}] Objeto con las variables de entorno a validar.
+ * @returns {object} Configuración normalizada e inmutable.
+ * @throws {ConfigError} Si alguna variable o regla no es válida.
  */
 export function loadEnv(rawEnv = {}) {
   const errors = [];

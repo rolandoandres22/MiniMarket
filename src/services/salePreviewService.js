@@ -14,10 +14,23 @@ import { calculateStockDeficit } from '../utils/salesStock.js';
 export const PRODUCT_NOT_ENABLED_MESSAGE = 'producto no habilitado para venta';
 const PRODUCT_NOT_FOUND_MESSAGE = 'Producto no encontrado';
 
+/**
+ * Crea un error HTTP 500 con código `INTERNAL_ERROR` para datos persistidos
+ * inválidos o dependencias del servicio no disponibles.
+ * @param {string} message detalle del error interno.
+ * @returns {HttpError} el error listo para propagar.
+ */
 function internal(message) {
   return new HttpError(500, 'INTERNAL_ERROR', message);
 }
 
+/**
+ * Lee un campo del producto tanto de documentos Mongoose (mediante `get`)
+ * como de objetos planos, sin suponer que siempre es una instancia del modelo.
+ * @param {object} product producto devuelto por el repositorio.
+ * @param {string} name nombre del campo a leer.
+ * @returns {*} el valor del campo o `undefined` si no existe.
+ */
 function fieldOf(product, name) {
   if (product && typeof product.get === 'function') {
     return product.get(name);
@@ -25,6 +38,14 @@ function fieldOf(product, name) {
   return product?.[name];
 }
 
+/**
+ * Valida la revisión de precio o stock leída del producto: ausencia se toma
+ * como cero y cualquier otro valor debe ser entero seguro y no negativo.
+ * @param {*} value revisión persistida.
+ * @param {string} name nombre del campo, usado en el mensaje de error.
+ * @returns {number} la revisión válida.
+ * @throws {HttpError} si la revisión no es un entero seguro no negativo.
+ */
 function safeRevision(value, name) {
   const revision = value === undefined || value === null ? 0 : value;
   if (!Number.isSafeInteger(revision) || revision < 0) {
@@ -33,6 +54,13 @@ function safeRevision(value, name) {
   return revision;
 }
 
+/**
+ * Comprueba que el precio persistido sea un importe entero en centavos dentro
+ * del rango permitido antes de usarlo en el cálculo del preview.
+ * @param {*} value precio leído del producto.
+ * @returns {number} el precio válido en centavos.
+ * @throws {HttpError} si el precio no es un entero seguro dentro del rango.
+ */
 function safePrice(value) {
   if (!Number.isSafeInteger(value) || value < 0 || value > MAX_SALE_MONEY_CENTS) {
     throw internal('Precio persistido inválido');
@@ -40,6 +68,14 @@ function safePrice(value) {
   return value;
 }
 
+/**
+ * Calcula las magnitudes de déficit del renglón y convierte un fallo del
+ * cálculo en error interno, sin exponer problemas de datos persistidos.
+ * @param {*} value saldo de stock leído del producto.
+ * @param {number} quantity cantidad solicitada en el preview.
+ * @returns {{stockResultante: number, deficitFinal: number, deficitInicial: number, incrementoDeficit: number, requiereAceptacionNegativo: boolean}} magnitudes calculadas.
+ * @throws {HttpError} si el saldo persistido no permite calcular el déficit.
+ */
 function safeStock(value, quantity) {
   try {
     return calculateStockDeficit({ stockActual: value, quantity });
@@ -48,6 +84,13 @@ function safeStock(value, quantity) {
   }
 }
 
+/**
+ * Exige que un dato del producto sea texto no vacío antes de mostrarlo.
+ * @param {*} value dato leído del producto.
+ * @param {string} name nombre del campo, usado en el mensaje de error.
+ * @returns {string} el texto validado.
+ * @throws {HttpError} si el valor no es texto o está vacío.
+ */
 function safeText(value, name) {
   if (typeof value !== 'string' || value.length === 0) {
     throw internal(`Dato de producto inválido: ${name}`);
@@ -55,7 +98,45 @@ function safeText(value, name) {
   return value;
 }
 
+/**
+ * ADR-037: ausencia y null son "sin código"; los strings conservan safeText.
+ * Deja `undefined` y `null` como `null` y valida como texto cualquier otro
+ * código, de modo que el preview muestre la ausencia de código sin inventarlo.
+ * @param {*} value código de barras leído del producto.
+ * @returns {string|null} el código validado o `null` si no hay código.
+ */
+function safeBarcode(value) {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  return safeText(value, 'barcode');
+}
+
+/**
+ * Construye el servicio de preview con sus dependencias; `now` permite
+ * inyectar el reloj para emitir el token con una fecha controlada.
+ * @param {object} [options] dependencias del servicio.
+ * @param {object} options.ProductModel modelo con `find` para consultar productos.
+ * @param {string} options.jwtSecret clave para firmar el token de revisión.
+ * @param {Function|number} [options.now] reloj inyectado; por defecto `Date.now`.
+ * @returns {{preview: Function}} servicio con la operación `preview`.
+ */
 export function createSalePreviewService({ ProductModel, jwtSecret, now = Date.now } = {}) {
+  /**
+   * Consulta los productos vigentes, recalcula importes y déficit y devuelve
+   * el detalle a mostrar con un token firmado de esa revisión; no crea ni
+   * modifica ventas, contadores, registros de idempotencia ni inventario.
+   * @param {object} options carga del preview.
+   * @param {Array<{productId: string, quantity: number}>} options.items renglones pedidos.
+   * @param {object} options.discount descuento solicitado.
+   * @param {string} options.paymentMethod forma de pago elegida.
+   * @param {boolean} options.acceptsNegativeStock aceptación explícita de saldo negativo.
+   * @param {string} options.userId vendedor autenticado, sujeto del token.
+   * @returns {Promise<object>} renglones con precios y stock, totales y `revisionToken`.
+   * @throws {HttpError} si faltan dependencias o usuario, si hay productos
+   * inexistentes o inactivos, si la bandera de negativo no coincide con el
+   * resultado o si los datos persistidos son inválidos.
+   */
   async function preview({ items, discount, paymentMethod, acceptsNegativeStock, userId }) {
     if (!ProductModel || typeof ProductModel.find !== 'function') {
       throw internal('Repositorio de productos no disponible');
@@ -122,7 +203,7 @@ export function createSalePreviewService({ ProductModel, jwtSecret, now = Date.n
       const line = {
         productId: calculated.productId,
         name: safeText(fieldOf(product, 'name'), 'name'),
-        barcode: safeText(fieldOf(product, 'barcode'), 'barcode'),
+        barcode: safeBarcode(fieldOf(product, 'barcode')),
         quantity: calculated.quantity,
         unitPriceCents: calculated.unitPriceCents,
         subtotalCents: calculated.subtotalCents,
@@ -158,6 +239,9 @@ export function createSalePreviewService({ ProductModel, jwtSecret, now = Date.n
       ]);
     }
 
+    // IMPORTANTE: el fingerprint del preview congela ítems, descuento, forma de
+    // pago y bandera de negativo; la confirmación lo compara con la carga enviada
+    // para rechazar cambios en vez de vender algo distinto de lo mostrado.
     const { requestFingerprint } = buildSalesPreviewFingerprint({
       items,
       discount,
@@ -166,6 +250,9 @@ export function createSalePreviewService({ ProductModel, jwtSecret, now = Date.n
     });
 
     const timestamp = typeof now === 'function' ? now() : now;
+    // IMPORTANTE: las revisiones de precio y stock se firman en el token junto
+    // con el fingerprint; así la confirmación detecta cambios posteriores del
+    // catálogo y no opera sobre datos que el cliente nunca vio.
     const revisionToken = issueRevisionToken({
       jwtSecret,
       now: timestamp,

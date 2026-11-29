@@ -5,6 +5,17 @@ import { BUSINESS_SETTINGS_LIMITS } from '../models/businessSettings.model.js';
 const REQUIRED_FIELDS = ['name', 'address', 'phone'];
 export const BUSINESS_SETTINGS_ALLOWED_FIELDS = [...REQUIRED_FIELDS, 'footer'];
 
+/**
+ * Verifica que un campo de texto sea una cadena, esté recortado y respete el
+ * rango de puntos de código definido para ese campo.
+ *
+ * @param {unknown} value Valor recibido en el cuerpo.
+ * @param {string} field Nombre del campo, usado en el detalle de error.
+ * @param {number} min Longitud mínima permitida.
+ * @param {number} max Longitud máxima permitida.
+ * @param {Array} details Lista donde se acumulan los errores de validación.
+ * @returns {string|undefined} El texto recortado, o `undefined` si no es válido.
+ */
 function checkString(value, field, { min, max }, details) {
   if (typeof value !== 'string') {
     details.push(fieldError(field, 'Debe ser una cadena de texto'));
@@ -25,6 +36,13 @@ function checkString(value, field, { min, max }, details) {
  * `PATCH` es una actualización completa del documento único: exige los tres
  * campos obligatorios y acepta `footer` opcional. No hay defaults comerciales
  * ni se permite conservar un valor anterior no enviado (D13).
+ *
+ * Valida el cuerpo del `PATCH` y devuelve únicamente los campos reconocidos y
+ * recortados; los campos extra y los valores inválidos se informan juntos.
+ *
+ * @param {unknown} body Cuerpo JSON recibido.
+ * @returns {Object} Los campos `name`, `address` y `phone`, más `footer` si se envió.
+ * @throws {validationError} Si el cuerpo no es un objeto o hay campos inválidos.
  */
 export function validateBusinessSettingsPatch(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {

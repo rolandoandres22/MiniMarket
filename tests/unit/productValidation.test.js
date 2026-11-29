@@ -12,6 +12,7 @@ import {
   rejectProductFields,
   validateBarcode,
   validateCents,
+  validateCommercialPatch,
   validateCreateProductBase,
   validateExpectedVersion,
   validateMinStock,
@@ -57,11 +58,39 @@ test('normaliza barcode con trim, NFKC y mayúsculas, sin EAN/UPC', () => {
 
 test('valida barcode, longitud y caracteres inválidos con detalle por campo', () => {
   assert.equal(validateBarcode('  \uFF21bc-01  '), 'ABC-01');
+  assert.equal(validateBarcode(null), null);
+  assert.equal(validateBarcode(undefined), null);
   const details = [];
   assert.equal(validateBarcode('AB CD', details), undefined);
   assert.equal(validateBarcode('A'.repeat(65), details), undefined);
-  assert.equal(validateBarcode(null, details), undefined);
-  assert.deepEqual(details.map((detail) => detail.field), ['barcode', 'barcode', 'barcode']);
+  assert.equal(validateBarcode('   ', details), undefined);
+  assert.equal(validateBarcode(123, details), undefined);
+  assert.deepEqual(details.map((detail) => detail.field), [
+    'barcode', 'barcode', 'barcode', 'barcode'
+  ]);
+});
+
+test('el alta sin barcode y con barcode null persiste null sin otros cambios', () => {
+  const base = {
+    name: 'Banana',
+    categoryId: '507f1f77bcf86cd799439021',
+    pricingMode: 'MANUAL',
+    salePriceCents: 900
+  };
+  const omitted = validateCreateProduct(base);
+  assert.equal(omitted.barcode, null);
+  assert.equal(omitted.barcodeNormalized, null);
+  assert.equal(omitted.name, 'Banana');
+  assert.equal(omitted.salePriceCents, 900);
+
+  const explicitNull = validateCreateProduct({ ...base, barcode: null });
+  assert.equal(explicitNull.barcode, null);
+  assert.equal(explicitNull.barcodeNormalized, null);
+
+  const patch = validateCommercialPatch({ expectedVersion: 1, barcode: null });
+  assert.deepEqual(patch.changes, { barcode: null });
+  const omittedPatch = validateCommercialPatch({ expectedVersion: 1 });
+  assert.equal('barcode' in omittedPatch.changes, false);
 });
 
 test('valida name por puntos de código con trim y tipos inválidos', () => {

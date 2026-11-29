@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+node_modules/
+coverage/
+*.log
+/tests/
+/scripts/
+/docs/
+/modules/
+/openspec/
+/originales/
+/prompts/
+/reference/

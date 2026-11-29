@@ -76,6 +76,21 @@ test('creación MANUAL admite stock inicial, producto inactivo y precio del clie
   assert.equal(guardWrites(CategoryModel).length, 1);
 });
 
+test('creación sin código persiste barcode y barcodeNormalized null', async () => {
+  for (const payload of [
+    validManualCreate({ barcode: null }),
+    (({ barcode, ...rest }) => rest)(validManualCreate())
+  ]) {
+    const { service, ProductModel } = makeProductService();
+    const created = await service.create(payload);
+    assert.equal(created.barcode, null);
+    assert.equal(ProductModel.calls.saves[0].payload.barcode, null);
+    assert.equal(ProductModel.calls.saves[0].payload.barcodeNormalized, null);
+    assert.equal(created.salePriceCents, 2500);
+    assert.equal(created.version, 1);
+  }
+});
+
 test('alta con categoría inexistente o inactiva no escribe', async () => {
   const missing = makeProductService();
   await assertHttpError(

@@ -125,11 +125,11 @@ describe(
       await seed();
     });
 
-    test('I3-ATLAS-01: incluye todos los activos, calcula shortage y separa pendientes', async () => {
+    test('I3-ATLAS-01: incluye solo activos con stock <= mínimo, calcula shortage y separa pendientes', async () => {
       const report = await service().getLowStockReport(validateLowStockReportQuery());
 
       assert.deepEqual(report.items.map((row) => row.productId), [
-        IDS.b, IDS.a, IDS.f, IDS.c, IDS.d
+        IDS.b, IDS.a, IDS.f
       ]);
       assert.deepEqual(report.items[0], {
         productId: IDS.b, name: 'Cafe B', barcode: 'P-B',
@@ -139,35 +139,41 @@ describe(
         productId: IDS.a, name: 'Cafe A', barcode: 'P-A',
         stock: 3, minStock: 10, shortage: 7, pendingInOrder: 10
       });
-      assert.equal(report.items[2].shortage, 5);
-      assert.equal(report.items[2].pendingInOrder, 0);
-      assert.equal(report.items[3].shortage, 0);
-      assert.equal(report.items[4].shortage, 0);
+      assert.deepEqual(report.items[2], {
+        productId: IDS.f, name: 'Cafe F', barcode: 'P-F',
+        stock: 85, minStock: 90, shortage: 5, pendingInOrder: 0
+      });
+      const ids = new Set(report.items.map((row) => row.productId));
+      assert.equal(ids.has(IDS.c), false, 'Stock superior al mínimo queda excluido');
+      assert.equal(ids.has(IDS.d), false, 'Stock superior al mínimo queda excluido');
       assert.equal(report.page, 1);
       assert.equal(report.limit, 20);
-      assert.equal(report.total, 5);
+      assert.equal(report.total, 3);
       assert.equal(report.totalPages, 1);
     });
 
-    test('I3-ATLAS-02: suma pedidos pendientes, parciales y excedentes sin doble conteo', async () => {
+    test('I3-ATLAS-02: suma pedidos pendientes y excluye productos con stock superior', async () => {
       const report = await service().getLowStockReport(validateLowStockReportQuery());
       const byId = new Map(report.items.map((row) => [row.productId, row]));
 
       assert.equal(byId.get(IDS.a).pendingInOrder, (10 - 4) + (5 - 1));
       assert.equal(byId.get(IDS.b).pendingInOrder, 8 - 3);
-      assert.equal(byId.get(IDS.c).pendingInOrder, 0, 'El excedente no es pendiente negativo');
-      assert.equal(byId.get(IDS.d).pendingInOrder, 0, 'Pedido pending totalmente recibido');
+      assert.equal(byId.get(IDS.f).pendingInOrder, 0, 'Pedidos terminales no aportan pendiente');
+      assert.equal(byId.has(IDS.c), false, 'Excedente recibido no crea fila con stock superior');
+      assert.equal(byId.has(IDS.d), false, 'Pedido pending totalmente recibido no crea fila');
       assert.equal(new Set(report.items.map((row) => row.productId)).size, report.items.length);
     });
 
-    test('I3-ATLAS-03: excluye inactivos, inexistentes y estados terminales', async () => {
+    test('I3-ATLAS-03: excluye inactivos, superiores al mínimo, inexistentes y estados terminales', async () => {
       const report = await service().getLowStockReport(validateLowStockReportQuery());
       const ids = new Set(report.items.map((row) => row.productId));
 
       assert.equal(ids.has(IDS.e), false, 'El producto inactivo no se lista');
+      assert.equal(ids.has(IDS.c), false, 'Stock 12/10 no se lista');
+      assert.equal(ids.has(IDS.d), false, 'Stock 20/0 no se lista');
       assert.equal(ids.has(IDS.missing), false, 'Un pedido no crea productos');
       assert.equal(report.items.find((row) => row.productId === IDS.f).pendingInOrder, 0);
-      assert.equal(report.total, await ProductModel.countDocuments({ isActive: true }));
+      assert.equal(report.total, 3);
     });
 
     test('I3-ATLAS-04: stock negativo no se acota ni se descuenta el pendiente', async () => {
@@ -189,11 +195,11 @@ describe(
       const beyond = await service().getLowStockReport(validateLowStockReportQuery({ page: '9', limit: '2' }));
 
       assert.deepEqual(first.items.map((row) => row.productId), [IDS.b, IDS.a]);
-      assert.deepEqual(second.items.map((row) => row.productId), [IDS.f, IDS.c]);
+      assert.deepEqual(second.items.map((row) => row.productId), [IDS.f]);
       assert.deepEqual(beyond.items, []);
       for (const report of [first, second, beyond]) {
-        assert.equal(report.total, 5);
-        assert.equal(report.totalPages, 3);
+        assert.equal(report.total, 3);
+        assert.equal(report.totalPages, 2);
       }
     });
 
@@ -238,7 +244,7 @@ describe(
       assertIsolatedLowStockConnection();
     });
 
-    test('I3-ATLAS-08: enteros seguros y shortage cero incluido en el total', async () => {
+    test('I3-ATLAS-08: enteros seguros sobre el conjunto filtrado', async () => {
       const report = await service().getLowStockReport(validateLowStockReportQuery({ limit: '3' }));
       for (const value of [report.page, report.limit, report.total, report.totalPages]) {
         assert.ok(Number.isSafeInteger(value));
@@ -248,10 +254,11 @@ describe(
           assert.ok(Number.isSafeInteger(row[field]), `${field} no seguro`);
           assert.ok(row[field] >= 0 || field === 'stock');
         }
+        assert.ok(row.stock <= row.minStock, 'Toda fila publicada cumple stock <= minStock');
       }
-      assert.equal(report.total, 5);
+      assert.equal(report.total, 3);
       assert.equal(report.items.length, 3);
-      assert.equal(report.totalPages, 2);
+      assert.equal(report.totalPages, 1);
     });
   }
 );

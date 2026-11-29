@@ -9,6 +9,13 @@ const ISO_TIMESTAMP =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?(Z|[+-]\d{2}:\d{2})$/;
 export const MAX_RANGE_MS = 366 * 24 * 60 * 60 * 1000;
 
+/**
+ * Lanza una única respuesta de validación con todos los detalles reunidos.
+ *
+ * @param {Array} details Errores de campo acumulados por el validador.
+ * @returns {never} No hay retorno: la función siempre lanza.
+ * @throws {HttpError} Error `VALIDATION_ERROR` que arrastra `details`.
+ */
 function fail(details) {
   throw validationError(details);
 }
@@ -76,6 +83,18 @@ function parseTimestamp(value, field, details) {
   return { utcMs, label: new Date(utcMs).toISOString() };
 }
 
+/**
+ * Convierte `page` o `limit` en entero positivo seguro dentro del tope dado.
+ * Un parámetro ausente toma el default; uno repetido o no canónico se informa.
+ *
+ * @param {Object} source Query original del reporte.
+ * @param {string} field Nombre del parámetro leído de `source[field]`.
+ * @param {Array} details Lista donde se acumulan los errores de campo.
+ * @param {Object} options Reglas de conversión.
+ * @param {number} options.defaultValue Valor usado si no se informa.
+ * @param {number} [options.max] Tope máximo opcional del entero.
+ * @returns {number|undefined} Entero normalizado, default o `undefined` si falló.
+ */
 function parseIntegerParam(source, field, details, { defaultValue, max }) {
   const value = source[field];
   if (value === undefined) {
@@ -152,6 +171,9 @@ function normalizeReportQuery(
   }
 
   if (from && to) {
+    // IMPORTANTE: Las fechas se comparan como instantes UTC ya normalizados,
+    // así que offsets distintos no cambian el período pedido; además `to` debe
+    // ser posterior y la duración no puede superar MAX_RANGE_MS (366 días).
     const duration = to.utcMs - from.utcMs;
     if (duration <= 0) {
       details.push(fieldError('to', 'Debe ser posterior a from'));

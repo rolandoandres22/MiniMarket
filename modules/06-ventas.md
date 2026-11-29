@@ -200,3 +200,11 @@ Leyenda: **V** verificado con ejecución directa; **S** verificado con simulaci�
 - **Cero escrituras al generar el ticket:** comparación de documentos completos de `Sale`, `Product`, `StockMovement`, `Counter`, `IdempotencyRecord` y `BusinessSettings`, más 12 métodos de escritura instrumentados sin ninguna llamada; verificado para la venta confirmada y para la cancelada.
 - **Regresión vigente:** `npm test` → 607 totales, 604 aprobadas, 0 fallidas, 3 omitidas, 19 suites; focalizadas de 07 → 114/114.
 - **Clasificación:** R09-S03 pasa de **P** a **V** por ejecución directa. R04-S03, R10-S04, R11-S01 y R11-S02 siguen siendo **S** (simulación/inyección declarada).
+
+### Botón «Limpiar» del buscador del POS / `16-pos-limpiar-busqueda` (2026-11-29)
+
+- **Alcance y dependencias:** cambio de interfaz sobre el POS ya implementado en `06-ventas`; depende de las reglas de búsqueda ADR-030/034/037 y del guarda de respuesta obsoleta ya presente en `pos.js`/Stock (ADR-039). No depende de la ejecución de `07-tickets`, `12`, `13`, `14` ni `15`. No se archivaron changes.
+- **Correspondencia:** R15/R16 del delta `ventas-cancelaciones` → decisiones 1–5 de `openspec/changes/16-pos-limpiar-busqueda/design.md` → tareas 1.1–3.3 → 15 pruebas DOM en `tests/unit/frontendPosSearch.test.js`.
+- **Comportamiento vigente:** «Recargar» desaparece; «Limpiar» conserva `variant: 'ghost'` y su ubicación. Cancela el debounce, incrementa `searchRequestId`, vacía `currentQuery`/`currentItems`, retira resultados, pone `search.value = ''`, reinicia `lastEnterScan`, sincroniza el botón y enfoca el input. No llama a `loadProducts`: no hay petición nueva ni mensaje sustituto.
+- **Conservación:** búsqueda por nombre/código, Enter, validación de respuestas obsoletas, carrito, precios, descuento, medio de pago, `acceptNegative`, «Previsualizar venta», «Confirmar venta», `revisionToken`, idempotencia y ticket quedan intactos. El reinicio de `lastEnterScan`, único efecto adicional que había que preservar de «Recargar», quedó dentro de «Limpiar»; el refresco manual se logra reemitiendo `input`.
+- **Sin cambios HTTP:** no se modificaron endpoints, servicios, modelos, rutas, controladores, OpenAPI, `.env.example`, ventas ni inventario. La documentación complementaria está en `README.md`, `reference/07-registro-de-decisiones.md` y `modules/10-entrega.md`.

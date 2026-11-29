@@ -436,7 +436,7 @@ El sistema SHALL responder `400 VALIDATION_ERROR` con `details` por campo ante e
 - **THEN** responde `400 VALIDATION_ERROR` con detalle para cada campo inválido y el producto permanece sin cambios
 
 ### Requirement: Formato y normalización de `barcode`
-El sistema SHALL exigir `barcode` como string obligatorio y SHALL normalizarlo en este orden: `trim()`, Unicode NFKC y `toUpperCase()`. El valor resultante SHALL coincidir con `^[A-Z0-9_-]{1,64}$`; por ello SHALL rechazar espacios internos y caracteres no permitidos con `400 VALIDATION_ERROR` y detalle para `barcode`. Los ceros iniciales SHALL conservarse y SHALL NO exigirse EAN/UPC. El valor público SHALL almacenarse normalizado.
+El sistema SHALL aceptar `barcode` opcional en altas y en PATCH comercial: ausencia o `null` significa "sin código" y se devuelve como `null`. Si se informa, SHALL normalizarlo con `trim()`, NFKC y `toUpperCase()`, exigir `^[A-Z0-9_-]{1,64}$` y conservar ceros iniciales sin validar EAN/UPC. Cadena vacía, caracteres inválidos y tipos no string SHALL rechazarse con `400 VALIDATION_ERROR`. PATCH omitido SHALL conservar el código vigente.
 
 #### Scenario: Normalización y valor público almacenado
 - **GIVEN** un alta con `barcode: "  abc-123  "`
@@ -474,12 +474,27 @@ El sistema SHALL exigir `barcode` como string obligatorio y SHALL normalizarlo e
 - **THEN** se acepta por cumplir el formato `^[A-Z0-9_-]{1,64}$`
 
 #### Scenario: Barcode ausente o no string rechazado
-- **GIVEN** un cuerpo sin `barcode`, con `null` o con el número `123`
-- **WHEN** se envía la creación
-- **THEN** responde `400 VALIDATION_ERROR` con detalle para `barcode`
+- **GIVEN** un cuerpo sin `barcode` o con `null`, y por otro lado un cuerpo con el número `123`
+- **WHEN** se envían ambas creaciones
+- **THEN** la primera responde `201` con `barcode: null` y la segunda responde `400 VALIDATION_ERROR` con detalle para `barcode`
+
+#### Scenario: Alta sin código de barras
+- **GIVEN** un cuerpo válido sin la propiedad `barcode`
+- **WHEN** se envía `POST /api/products`
+- **THEN** responde `201` con `barcode: null` y se crea el producto con su `ObjectId`
+
+#### Scenario: Alta con código explícitamente nulo
+- **GIVEN** un cuerpo válido con `barcode: null`
+- **WHEN** se envía `POST /api/products`
+- **THEN** responde `201` con `barcode: null` y sin detalle de validación
+
+#### Scenario: PATCH omitido conserva el código
+- **GIVEN** un producto con `barcode: "ABC-123"` y `version: 2`
+- **WHEN** se envía un PATCH comercial válido sin la propiedad `barcode`
+- **THEN** conserva `"ABC-123"` y la versión cambia solo si otra propiedad cambió efectivamente
 
 ### Requirement: Clave interna y unicidad global de barcode
-El sistema SHALL derivar y persistir `barcodeNormalized` a partir del valor normalizado, SHALL excluirlo de las respuestas JSON y SHALL aplicar sobre él un índice único global que incluya productos activos e inactivos. SHALL traducir colisiones a `409 CONFLICT` con detalle para `barcode`, sin modificar el producto existente, y SHALL NO permitir borrado físico para liberar un código.
+El sistema SHALL derivar `barcodeNormalized` del código informado y fijarlo en `null` si no existe, excluyéndolo de JSON. SHALL usar un índice único parcial (`$type: 'string'`) sobre activos e inactivos con código, permitiendo múltiples productos sin código. Colisiones SHALL dar `409 CONFLICT` sin modificar el producto. No SHALL generar códigos ficticios: la identidad sigue siendo el `ObjectId`. El cambio de índice en bases existentes SHALL ser explícito, sin `syncIndexes` ni borrado automático.
 
 #### Scenario: Colisión contra producto inactivo
 - **GIVEN** un barcode ya usado por producto inactivo
@@ -506,8 +521,23 @@ El sistema SHALL derivar y persistir `barcodeNormalized` a partir del valor norm
 - **WHEN** se envía `DELETE /api/products/:id`
 - **THEN** responde `404 NOT_FOUND`, el producto permanece y el código no se libera
 
+#### Scenario: Varios productos sin código
+- **GIVEN** una base con el índice parcial ya migrado
+- **WHEN** se crean tres productos con `barcode: null`
+- **THEN** los tres se crean con `201`, distinto `id` y `barcode: null`
+
+#### Scenario: Sin códigos generados automáticamente
+- **GIVEN** un producto creado sin código
+- **WHEN** se consulta su detalle
+- **THEN** `barcode` es `null`, `id` es un `ObjectId` válido y no hay código derivado de ese `id`
+
+#### Scenario: Migración de índice no implícita
+- **GIVEN** una base existente con índice único global sobre `barcodeNormalized`
+- **WHEN** se despliega el cambio de esquema sin ejecutar la migración documentada
+- **THEN** el índice viejo permanece y la aplicación no elimina documentos ni índices por su cuenta
+
 ### Requirement: Búsqueda exacta por barcode
-El sistema SHALL exponer `GET /api/products/barcode/:code`, normalizar el parámetro con la misma regla y SHALL devolver el producto con coincidencia exacta, activo o inactivo. SHALL responder `404 NOT_FOUND` si el código no existe y `400 VALIDATION_ERROR` con detalle para `barcode` si el formato del parámetro es inválido. SHALL NO aplicar validación EAN/UPC.
+El sistema SHALL exponer `GET /api/products/barcode/:code`, normalizar el parámetro con la misma regla y devolver el producto con coincidencia exacta, activo o inactivo, solo si tiene código. SHALL responder `404 NOT_FOUND` si el código no existe y `400 VALIDATION_ERROR` con detalle para `barcode` si el formato es inválido. SHALL NO aplicar validación EAN/UPC ni buscar productos sin código por esta ruta.
 
 #### Scenario: Búsqueda con minúsculas y espacios
 - **GIVEN** un producto con `barcode: "ABC-123"`
@@ -534,8 +564,13 @@ El sistema SHALL exponer `GET /api/products/barcode/:code`, normalizar el parám
 - **WHEN** se busca exactamente `"000123"`
 - **THEN** se devuelve solo el producto con ceros iniciales
 
+#### Scenario: Producto sin código se encuentra por nombre
+- **GIVEN** un producto activo sin código y con nombre que contiene "Pan"
+- **WHEN** se solicita `GET /api/products/search?q=Pan`
+- **THEN** el producto aparece en `items` con `barcode: null`
+
 ### Requirement: Edición atómica de barcode con control de versión
-El sistema SHALL aceptar cambios de `barcode` solo en `PATCH /api/products/:id` con `expectedVersion` vigente y actualización atómica. Un cambio efectivo SHALL incrementar `version` exactamente una vez y actualizar `updatedAt`. Una entrada equivalente al código vigente SHALL NO modificar `version` ni `updatedAt`. Validación fallida, colisión o conflicto de versión SHALL NO modificar parcialmente el producto ni reasignar referencias existentes.
+El sistema SHALL aceptar cambios de `barcode` solo en `PATCH /api/products/:id` con `expectedVersion` vigente y actualización atómica. El cliente SHALL poder conservarlo omitiéndolo, agregarlo con cadena válida o quitarlo con `null`. Agregar o quitar SHALL incrementar `version` una vez y actualizar `updatedAt`; `null` equivalente SHALL ser no-op. Entrada equivalente SHALL NO modificar esos campos. Rechazos SHALL NO modificar parcialmente el producto ni reasignar referencias.
 
 #### Scenario: Cambio efectivo con versión vigente
 - **GIVEN** un producto con `version: 2` y `barcode: "ABC-123"`
@@ -564,8 +599,46 @@ El sistema SHALL aceptar cambios de `barcode` solo en `PATCH /api/products/:id` 
 
 #### Scenario: Referencias e histórico no se reasignan
 - **GIVEN** una venta y un pedido que referencian el código original
-- **WHEN** se cambia el barcode del producto con versión vigente
+- **WHEN** se cambia o se quita el barcode del producto con versión vigente
 - **THEN** esas referencias históricas conservan el código original
+
+#### Scenario: Agregar código a producto sin código
+- **GIVEN** un producto sin código con `version: 1`
+- **WHEN** se envía PATCH con `expectedVersion: 1` y `barcode: "FRUTA-1"`
+- **THEN** responde `200` con `barcode: "FRUTA-1"` y `version: 2`
+
+#### Scenario: Quitar código existente
+- **GIVEN** un producto con `barcode: "ABC-123"` y `version: 2`
+- **WHEN** se envía PATCH con `expectedVersion: 2` y `barcode: null`
+- **THEN** responde `200` con `barcode: null`, `version: 3` y `barcodeNormalized` persistido en `null`
+
+#### Scenario: Quitar código inexistente es no-op
+- **GIVEN** un producto sin código y con `version: 1`
+- **WHEN** se envía PATCH con `expectedVersion: 1` y `barcode: null`
+- **THEN** `version` y `updatedAt` permanecen sin cambios si no hay otra modificación efectiva
+
+### Requirement: Productos sin código en POS, ventas y reportes
+El sistema SHALL permitir encontrar un producto sin código por nombre, agregarlo al carrito del POS usando su `ObjectId` y venderlo sin generar códigos sustitutos. Los snapshots de `Sale.items` SHALL conservar `barcode: null` para esos productos y SHALL NO alterar los históricos con código. Los reportes de stock bajo y productos más vendidos SHALL devolver `barcode: null` cuando corresponda, sin cambiar filtros, orden ni cálculos.
+
+#### Scenario: Venta desde POS de producto sin código
+- **GIVEN** un producto activo sin código con precio vigente
+- **WHEN** se busca por nombre en el POS, se agrega al carrito y se confirma la venta
+- **THEN** la confirmación responde `201`, el renglón usa el `id` del producto y su snapshot tiene `barcode: null`
+
+#### Scenario: Búsqueda exacta sigue disponible para código existente
+- **GIVEN** productos con y sin código
+- **WHEN** el POS busca un código exacto registrado
+- **THEN** se muestra ese producto; los productos sin código no aparecen por código sino por nombre
+
+#### Scenario: Reportes anulables
+- **GIVEN** ventas confirmadas de productos con y sin código y un producto activo sin código con stock bajo
+- **WHEN** se consultan `/api/reports/top-products` y `/api/reports/low-stock`
+- **THEN** ambas respuestas son `200` y exponen `barcode: null` en las filas sin código
+
+#### Scenario: Snapshot histórico inmutable
+- **GIVEN** una venta confirmada con `barcode: "CAFE-1"`
+- **WHEN** se quita el código del producto o se vende otro producto sin código
+- **THEN** el snapshot original conserva `"CAFE-1"` y el ticket existente no cambia
 
 ### Requirement: Seguridad y errores en operaciones de barcode
 El sistema SHALL aplicar a altas, ediciones y búsqueda de barcode la autenticación y los roles `admin`/`seller` ya aprobados, con CSRF en mutaciones y `GET` exento. SHALL reutilizar el sobre de ADR-008 con `400`, `401`, `403`, `404` y `409` y SHALL NO introducir `422`.

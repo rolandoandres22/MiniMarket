@@ -45,7 +45,7 @@ Si falta la confirmación, la URI o el destino, el comando termina con código 1
 
 Colecciones derivadas de los modelos: `adminintegrities`, `businesssettings`, `categories`, `counters`, `idempotencyrecords`, `products`, `purchaseorders`, `sales`, `sessions`, `stockmovements`, `suppliers`, `users`.
 
-Índices declarados además de `_id_`: `categories.nameNormalized`; `counters.key`; `idempotencyrecords.scope+key`; `products.categoryId`, `barcodeNormalized`, `isActive+name`; `purchaseorders.orderNumber`, `supplierId+status`, `status+createdAt`, `items.productId+status`; `sales.saleNumber`, `sellerId+createdAt`, `createdAt`; `sessions.jti`, `userId+revokedAt`, `expiresAt`; `stockmovements.productId+timestamp+_id`; `suppliers.cuit` (parcial); `users.email`.
+Índices declarados además de `_id_`: `categories.nameNormalized`; `counters.key`; `idempotencyrecords.scope+key`; `products.categoryId`, `barcodeNormalized_partial_unique` (único parcial sobre códigos informados, ADR-037), `isActive+name`; `purchaseorders.orderNumber`, `supplierId+status`, `status+createdAt`, `items.productId+status`; `sales.saleNumber`, `sellerId+createdAt`, `createdAt`; `sessions.jti`, `userId+revokedAt`, `expiresAt`; `stockmovements.productId+timestamp+_id`; `suppliers.cuit` (parcial); `users.email`. En bases preexistentes puede quedar además el índice global viejo `barcodeNormalized_1`; no se elimina automáticamente (ver la sección siguiente).
 
 La salida es JSON con `event`, `database`, `ping`, `rolesVerified`, `collectionsBefore`, `collections` e `indexes`. **No incluye URI, host, usuario ni contraseña.**
 
@@ -67,3 +67,73 @@ No se ejecutan automáticamente todas las suites Atlas ni escrituras de prueba a
 - Ejecución real: `npm run db:prepare-entrega` → **EXIT 0** contra `minimarket_entrega_test`, con `ping: ok`, rol `readWrite` exclusivo, 12 colecciones de los modelos y sus índices. No se insertaron documentos ni se ejecutaron operaciones destructivas.
 - Arranque: `npm start` en copia aislada sin `.env`, `.git` ni `node_modules` heredados → `GET /api/health` 200 con `dbState: connected`, `GET /api/docs.json` 200 con 53 operaciones en 40 paths y `GET /api/sales` presente. Cierre ordenado con exit 0.
 - Con esta evidencia T7 y T10 quedaron completados (15/15) y se archivó `10-entrega`. `07-tickets` sigue 31/32 por la prueba física de impresora.
+
+## Migración opcional del índice de barcode (ADR-037)
+
+`11-barcode-opcional` declara el índice `barcodeNormalized_partial_unique` con
+`partialFilterExpression: { barcodeNormalized: { $type: 'string' } }`. MongoDB **no**
+reemplaza por sí solo el índice global `barcodeNormalized_1` de ADR-030: en una base
+existente, mientras ambos convivan, solo se permite un producto sin código. La
+migración es un paso operativo **pendiente y no ejecutado** sobre bases reales en este
+cambio; el script `scripts/migrateBarcodeIndex.js` solo se ha preparado y verificado
+con pruebas locales.
+
+### Precondiciones
+
+1. Base de producción real, **nunca** `minimarket_entrega_test` ni bases con `test`,
+   `entrega`, `histor`, `backup`, `copia` o `copy` en el nombre; el script las rechaza.
+2. URI exportada solo en la sesión de terminal, con la base exacta en la ruta.
+3. Confirmación explícita con el **nombre exacto** de la base.
+4. No ejecutar con `autoIndex` de la aplicación activo; el script conecta con
+   `autoIndex: false`, no usa `syncIndexes`, `dropDatabase` ni `dropIndex('*')`.
+5. Copia de seguridad/backup previa a cargo del operador. La reversión es manual.
+
+### Comandos
+
+**PowerShell:**
+
+```powershell
+$env:BARCODE_MIGRATION_MONGODB_URI = '<uri de producción>/<base>?retryWrites=true&w=majority&authSource=admin'
+$env:BARCODE_MIGRATION_DB_CONFIRM = '<nombre exacto de la base>'
+npm run db:migrate-barcode-index                       # dry-run: solo informa
+$env:BARCODE_MIGRATION_APPLY = 'apply'
+npm run db:migrate-barcode-index                       # única forma de escribir
+```
+
+**bash:**
+
+```bash
+export BARCODE_MIGRATION_MONGODB_URI='<uri de producción>/<base>?retryWrites=true&w=majority&authSource=admin'
+export BARCODE_MIGRATION_DB_CONFIRM='<nombre exacto de la base>'
+npm run db:migrate-barcode-index                       # dry-run: solo informa
+export BARCODE_MIGRATION_APPLY='apply'
+npm run db:migrate-barcode-index                       # única forma de escribir
+```
+
+### Comprobaciones previas y resultado
+
+El dry-run informa `database`, `indexState` (¿existen el índice global y el parcial?),
+`checks` (duplicados de código normalizado, cadenas vacías y coherencia entre `barcode`
+y `barcodeNormalized`) y `actions` (lo que haría). Si hay duplicados, cadenas vacías o
+incoherencias, **se detiene sin escribir**. La salida es JSON y nunca incluye URI,
+usuario ni contraseña.
+
+Con `BARCODE_MIGRATION_APPLY=apply` el orden es: crear el índice parcial → verificarlo →
+eliminar `barcodeNormalized_1` por nombre exacto → verificar el estado final. No se
+modifica ningún documento: los productos sin código siguen siéndolo y la API los
+serializa como `barcode: null`. Si el índice parcial ya existe, no se recreate; si
+existe con otra definición, se detiene.
+
+### Reversión manual
+
+Solo si hay **como máximo un documento sin código**, el operador puede revertir
+manualmente eliminando el índice parcial y recreando el global:
+
+```js
+db.products.dropIndex('barcodeNormalized_partial_unique');
+db.products.createIndex({ barcodeNormalized: 1 }, { name: 'barcodeNormalized_1', unique: true });
+```
+
+No se automatiza: recrear el índice global con varios productos sin código falla y
+podría dejar la base en un estado inconsistente. No se tocan bases históricas ni
+`minimarket_entrega_test`.

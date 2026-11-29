@@ -12,6 +12,13 @@ const sessionSchema = new Schema(
   {
     timestamps: true,
     toJSON: {
+      /**
+       * Devuelve la sesión en JSON con `id` público y sin campos técnicos.
+       * El `jti` se conserva porque identifica al JWT que podrá revocarse.
+       * @param {import('mongoose').Document} doc Documento original de Mongoose.
+       * @param {Object} ret Representación plana que se va a serializar.
+       * @returns {Object} La representación plana de la sesión.
+       */
       transform(doc, ret) {
         ret.id = doc._id.toString();
         delete ret._id;

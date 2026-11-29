@@ -18,8 +18,22 @@ export const BUSINESS_SETTINGS_LIMITS = Object.freeze({
   footer: Object.freeze({ min: 0, max: 500 })
 });
 
+/**
+ * Construye una regla de validación de Mongoose que mide la longitud real del texto.
+ * Cuenta puntos de código y no unidades UTF-16 para no rechazar caracteres
+ * compuestos, y deja el mensaje de error listo con los límites indicados.
+ * @param {number} min Cantidad mínima de puntos de código aceptada.
+ * @param {number} max Cantidad máxima de puntos de código aceptada.
+ * @returns {{ validator: Function, message: string }} Regla lista para un path del esquema.
+ */
 function codePointRange({ min, max }) {
   return {
+    /**
+     * Comprueba que el valor sea texto y que su longitud esté dentro del rango.
+     * Acepta undefined y null para no pisar la responsabilidad de `required`.
+     * @param {*} value Valor que Mongoose está validando.
+     * @returns {boolean} true si el valor es apto o está ausente.
+     */
     validator(value) {
       if (value === undefined || value === null) {
         return true;
@@ -66,6 +80,13 @@ const businessSettingsSchema = new Schema(
   {
     timestamps: true,
     toJSON: {
+      /**
+       * Prepara el documento para JSON quitando el `_id` fijo y `__v`.
+       * Ocultar el identificador evita exponer el documento único como dato público.
+       * @param {import('mongoose').Document} doc Documento original de Mongoose.
+       * @param {Object} ret Representación plana que se va a serializar.
+       * @returns {Object} La representación plana sin campos técnicos.
+       */
       transform(doc, ret) {
         delete ret._id;
         delete ret.__v;

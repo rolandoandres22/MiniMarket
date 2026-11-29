@@ -43,7 +43,8 @@ test('PATCH efectivo incrementa versión una vez y actualiza updatedAt sin tocar
   assert.equal(update.update.$set.minStock, 3);
   assert.equal('stock' in update.update.$set, false);
   assert.ok(update.update.$set.updatedAt instanceof Date);
-  assert.equal(update.options.timestamps, true);
+  // `updatedAt` se fija explícitamente: Mongoose no debe sobrescribirlo.
+  assert.equal(update.options.timestamps, false);
   assert.equal(guardWrites(CategoryModel).length, 0);
 });
 
@@ -79,6 +80,29 @@ test('barcode equivalente con cambio efectivo de name persiste el código canón
   assert.equal(update.update.$set.barcode, 'PAN_1');
   assert.equal('barcodeNormalized' in update.update.$set, false);
   assert.equal(guardWrites(CategoryModel).length, 0);
+});
+
+test('PATCH agrega y quita barcode con una sola versión; null equivalente es no-op', async () => {
+  const withoutCode = validProduct({ barcode: null, barcodeNormalized: null });
+  const added = makeProductService({ product: withoutCode });
+  await added.service.update(PRODUCT_ID, { expectedVersion: 1, barcode: '  abc-9  ' });
+  assert.equal(added.ProductModel.calls.updates.length, 1);
+  const add = added.ProductModel.calls.updates[0];
+  assert.equal(add.update.$set.barcode, 'ABC-9');
+  assert.equal(add.update.$set.barcodeNormalized, 'ABC-9');
+  assert.equal(add.update.$inc.version, 1);
+
+  const removed = makeProductService();
+  await removed.service.update(PRODUCT_ID, { expectedVersion: 1, barcode: null });
+  assert.equal(removed.ProductModel.calls.updates.length, 1);
+  const remove = removed.ProductModel.calls.updates[0];
+  assert.equal(remove.update.$set.barcode, null);
+  assert.equal(remove.update.$set.barcodeNormalized, null);
+  assert.equal(remove.update.$inc.version, 1);
+
+  const noop = makeProductService({ product: withoutCode });
+  await noop.service.update(PRODUCT_ID, { expectedVersion: 1, barcode: null });
+  assert.equal(noop.ProductModel.calls.updates.length, 0);
 });
 
 test('expectedVersion ausente, inválido u obsoleto se rechaza sin escribir', async () => {

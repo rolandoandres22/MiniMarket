@@ -15,28 +15,58 @@ import {
  * HTTP inválida, por eso el código es distinto de `VALIDATION_ERROR`.
  */
 export class TicketDataIntegrityError extends HttpError {
+  /**
+   * Configura un error 500 con código propio y los detalles de integridad hallados.
+   *
+   * @param {object[]} details - Problemas detectados en los importes persistidos.
+   */
   constructor(details) {
     super(500, 'TICKET_DATA_INTEGRITY_ERROR', 'Datos de venta inconsistentes', details);
     this.name = 'TicketDataIntegrityError';
   }
 }
 
+/**
+ * Indica si un importe es un entero seguro dentro del rango monetario permitido.
+ *
+ * @param {*} value - Importe en centavos a comprobar.
+ * @returns {boolean} `true` cuando el importe es válido.
+ */
 function isMoney(value) {
   return Number.isSafeInteger(value) && value >= 0 && value <= MAX_SALE_MONEY_CENTS;
 }
 
+/**
+ * Indica si una cantidad es un entero seguro dentro del rango de venta permitido.
+ *
+ * @param {*} value - Cantidad a comprobar.
+ * @returns {boolean} `true` cuando la cantidad es válida.
+ */
 function isQuantity(value) {
   return Number.isSafeInteger(value) && value >= 1 && value <= MAX_SALE_QUANTITY;
 }
 
 /**
- * @param {object} input valores ya validados como números finitos por el
- *   constructor de contenido.
+ * Verifica la coherencia de los importes ya persistidos en una venta.
+ * Compara cantidades, precios, descuento y total con BigInt, sin sustituir
+ * ningún valor histórico por un valor recalculado.
+ *
+ * Los valores llegan ya validados como números finitos por el constructor de contenido.
+ *
+ * @param {object[]} items - Renglones con cantidades e importes persistidos.
+ * @param {object} discount - Descuento persistido.
+ * @param {number} totalCents - Total persistido en centavos.
  * @returns {{ items: object[], subtotalCents: number, discount: object, totalCents: number }}
  * @throws {TicketDataIntegrityError} si alguna invariante monetaria falla.
  */
 export function checkTicketMoneyIntegrity({ items, discount, totalCents }) {
   const details = [];
+  /**
+   * Agrega un problema de integridad al listado de detalles.
+   *
+   * @param {string} field - Campo afectado.
+   * @param {string} message - Motivo del problema.
+   */
   const add = (field, message) => details.push(fieldError(field, message));
   let subtotal = 0n;
 

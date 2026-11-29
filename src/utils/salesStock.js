@@ -7,9 +7,20 @@
  * valor silenciosamente redondeado.
  */
 
+// IMPORTANTE: el stock se maneja como entero y puede terminar en negativo.
+// El preview solo informa `requiereAceptacionNegativo`: la confirmación debe
+// exigir la autorización explícita del operador para ese tipo de venta.
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 const MIN_SAFE = -MAX_SAFE;
 
+/**
+ * Convierte un valor a BigInt después de verificar que es un entero seguro.
+ *
+ * @param {*} value - Cantidad que se quiere convertir.
+ * @param {string} field - Nombre del campo usado en el mensaje de error.
+ * @returns {bigint} Valor exacto como BigInt.
+ * @throws {TypeError} Si el valor no es un entero seguro.
+ */
 function toBigInt(value, field) {
   if (!Number.isSafeInteger(value)) {
     throw new TypeError(`${field} debe ser un entero seguro`);
@@ -17,6 +28,14 @@ function toBigInt(value, field) {
   return BigInt(value);
 }
 
+/**
+ * Convierte un BigInt a Number verificando rango y exactitud de la conversión.
+ *
+ * @param {bigint} value - Magnitud calculada que se quiere exponer.
+ * @param {string} field - Nombre del campo usado en los mensajes de error.
+ * @returns {number} Entero seguro equivalente al BigInt recibido.
+ * @throws {RangeError} Si excede el rango o la conversión pierde exactitud.
+ */
 function toSafeNumber(value, field) {
   if (value < MIN_SAFE || value > MAX_SAFE) {
     throw new RangeError(`${field} excede el rango de enteros seguros`);
@@ -33,6 +52,12 @@ function toSafeNumber(value, field) {
  * Calcula las cinco magnitudes aprobadas para un renglón.
  * `stockActual` puede ser negativo: el saldo ya era deficitario y la venta solo
  * lo profundiza. `minStock` no interviene en esta decisión.
+ *
+ * @param {number} stockActual - Stock actual del producto, admitido en negativo.
+ * @param {number} quantity - Unidades a vender, estrictamente positivas.
+ * @returns {Object} Stock resultante, déficits e incremento del preview.
+ * @throws {TypeError} Si los valores no son enteros seguros o quantity no es positiva.
+ * @throws {RangeError} Si el incremento es negativo o algún resultado no es exacto.
  */
 export function calculateStockDeficit({ stockActual, quantity }) {
   const actual = toBigInt(stockActual, 'stockActual');

@@ -12,11 +12,40 @@ import { PENDING_ORDER_UNAVAILABLE } from './pendingOrderPort.js';
  * `productService` aplica fail-closed y nunca interpreta un error como
  * «sin pedidos pendientes».
  */
+
+/**
+ * Indica si un valor puede comportarse como una consulta de Mongoose: no es
+ * `null` y es objeto o función, por lo que todavía puede ofrecer los métodos
+ * `session`, `limit` y `lean` que el adaptador verifica antes de ejecutarla.
+ *
+ * @param {*} value Valor devuelto por `find()` o por los encadenamientos de la consulta.
+ * @returns {boolean} `true` si el valor puede seguir encadenándose como consulta.
+ */
 function isQueryLike(value) {
   return value !== null && (typeof value === 'object' || typeof value === 'function');
 }
 
+/**
+ * Crea la consulta real de pedidos pendientes usando el modelo inyectado.
+ * Devuelve una función que, dado un producto, comprueba si algún pedido
+ * `pending` lo incluye; ante cualquier imposibilidad responde `unavailable`
+ * en vez de `false`, para que el llamador aplique fail-closed.
+ *
+ * @param {*} PurchaseOrderModel Modelo Mongoose de pedidos de compra.
+ * @returns {(productId: *, options?: {session?: *}) => Promise<boolean|string>} Función `hasPendingOrders` lista para usar.
+ */
 export function createPendingOrderQuery(PurchaseOrderModel) {
+  /**
+   * Busca, con la sesión recibida cuando se puede garantizar, un pedido
+   * `pending` que contenga el producto. Solo devuelve `false` si la consulta se
+   * ejecutó y no encontró ninguno: id inválido, modelo sin `find`, sesión no
+   * asociable, respuesta inesperada o excepción devuelven `unavailable` para no
+   * confundir un fallo con la ausencia de pedidos.
+   *
+   * @param {*} productId Identificador del producto a verificar.
+   * @param {{session?: *}} [options={}] Sesión Mongoose opcional que debe usarse en la lectura.
+   * @returns {Promise<boolean|string>} `true`/`false` si la consulta concluyó, o `PENDING_ORDER_UNAVAILABLE`.
+   */
   return async function hasPendingOrders(productId, { session } = {}) {
     try {
       if (!isValidObjectId(productId) || typeof PurchaseOrderModel?.find !== 'function') {

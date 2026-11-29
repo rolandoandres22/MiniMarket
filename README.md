@@ -6,6 +6,8 @@ API REST de gestión y ventas para una sucursal de minimercado, desarrollada con
 
 > **Estado vigente (auditoría D30, 2026-11-27).** El párrafo anterior se conserva como registro histórico fechado y queda subordinado a este bloque: hay **8 changes archivados** (`01-base`, `02-auth`, `03-catalogos`, `04-productos`, `05-inventario`, `06-ventas`, `08-pedidos` y `09-reportes`) y **8 especificaciones base** en `openspec/specs/`. Los changes activos son `07-tickets` (**31/32**; falta solo el checklist físico de impresora con Global TP-POS58-USB) y `10-entrega` (abierto; D30 completó su primer incremento de auditoría documental, **1/15** tareas canónicas). OpenSpec 2.1.1. El inventario real es de **52 operaciones en 40 paths** OpenAPI, 11 routers, 12 controladores, 24 servicios, 12 modelos, 11 validadores y 8 middlewares. D30 **no repitió la regresión general**: la última registrada es D9, 1066/1066, `EXIT 0`. La auditoría técnica, de seguridad y el detalle de tareas están en `docs/ANEXO_AUDITORIA_ENTREGA_D30.md` y `modules/10-entrega.md`.
 
+> **Estado actual (2026-11-28).** Los bloques anteriores quedan subordinados a este. `10-entrega` cerró **15/15** y está archivado; hay **9 changes archivados**, **9 especificaciones base** y un único change activo, `07-tickets` (**31/32**, impresora física pendiente). El inventario OpenAPI es de **53 operaciones en 40 paths**. Se agregó un **frontend HTML/CSS/JS vanilla** y la adaptación a **Vercel** (`api/index.js`, `src/vercelHandler.js`, `vercel.json`). El despliegue real **no fue ejecutado**: requiere cuenta de Vercel, importar el repositorio y cargar variables de entorno. Verificación final 2026-11-28: `npm test` 1063 pruebas / 1056 aprobadas / 0 fallidas / 7 omitidas, `EXIT 0`; `npm start` y `npm run dev:web` respondieron 200 en local; 89 aserciones de flujos reales pasaron con el cliente del frontend contra la base aislada `minimarket_test_frontend_vercel_2026`. El build de Vercel sigue detenido en `login_required`. Ver la sección «Aplicación web local y Vercel» más abajo.
+
 ## Empezá por `GUIA_WINDOWS.md`
 
 - `AGENTS.md`: reglas generales del agente.
@@ -14,10 +16,96 @@ API REST de gestión y ventas para una sucursal de minimercado, desarrollada con
 - `openspec/changes/01-base` … `10-entrega`: 10 cambios independientes con `proposal.md`, `design.md`, `tasks.md` y `specs/<dominio>/spec.md`.
 - `openspec/specs/`: se completa únicamente al archivar cambios ya implementados y verificados.
 - `modules/`: listas detalladas por etapa y evidencias.
+- `docs/MAPA_FUNCIONES_BACKEND.md`: mapa para estudiar el backend: capas, índice de módulos y funciones, y los flujos principales paso a paso.
 - `prompts/`: prompts anteriores opcionales, no necesarios para lanzar los cambios OpenSpec.
 - `originales/`: conservación de artefactos anteriores, incluido el Word borrador.
 
 **Importante:** los comandos de OpenSpec se generan con `openspec init` seleccionando **OpenCode**. No se versionan comandos inventados.
+
+## Aplicación web local y Vercel
+
+### Arquitectura
+
+La API permanece en la raíz del repositorio para no romper imports, scripts, pruebas ni OpenSpec. Se agregó `frontend/` junto a `src/`; no se movió ningún módulo backend.
+
+- `src/app.js`: fábrica pura de Express. No escucha puertos ni conecta a MongoDB.
+- `src/server.js`: arranque local con `app.listen()` y cierre ordenado. `npm start` sigue igual.
+- `src/vercelHandler.js`: adaptador `Request`/`Response` → Express. Cachea la app y la conexión Mongoose por instancia de función; nunca llama a `listen()` ni desconecta por request. Toma la IP pública de `X-Forwarded-For` (escrita por Vercel) para el socket simulado y elimina esa cabecera antes de pasarla a Express, de modo que el limitador no advierta con `trust proxy = false`.
+- `api/index.js`: Web Handler de Vercel (`export default { fetch(request) }`, `runtime: nodejs`).
+- `vercel.json`: `framework: null`, `outputDirectory: frontend`, rewrite de `/api/(.*)` a `/api/index`. No hay catch-all: un 404 real de la API sigue siendo 404 JSON.
+- `frontend/`: HTML5, CSS3 y módulos ES de JavaScript, sin frameworks ni bundler. Enrutamiento por hash (`#/ruta`), por lo que el servidor solo entrega archivos estáticos reales.
+- `scripts/serveFrontend.js`: servidor estático de desarrollo con proxy explícito `/api` → `http://127.0.0.1:${API_PORT}`.
+- `scripts/devAll.js`: inicia backend y frontend con un solo comando.
+
+### Comandos locales
+
+```bash
+npm install
+cp .env.example .env        # completar con credenciales reales, sin versionarlas
+
+npm start                   # solo API en http://localhost:3000/api
+npm run dev                 # API con recarga automática
+npm run dev:frontend        # solo frontend en http://localhost:5173 (requiere API en :3000)
+npm run dev:web             # API + frontend juntos; Ctrl+C detiene ambos
+npm test                    # suite completa
+node --test tests/unit/vercelHandler.test.js
+```
+
+El frontend siempre pide a `/api` relativo al mismo origen: en local va por el proxy y en Vercel al mismo dominio. No hay que editar URLs por archivo. `API_PORT` y `FRONTEND_PORT` permiten cambiar los puertos del desarrollo sin tocar el código.
+
+### Configuración en Vercel
+
+Al importar el repositorio:
+
+| Opción | Valor |
+|---|---|
+| Framework Preset | **Other** (`framework: null` en `vercel.json`) |
+| Root Directory | raíz del repositorio |
+| Install Command | `npm install --include=dev` (definido en `vercel.json`) |
+| Build Command | dejar vacío / valor por defecto (no hay bundler) |
+| Output Directory | `frontend` |
+| Function | `api/index.js`, detectada automáticamente como Web Handler de Node (`runtime: nodejs`) |
+| Node.js Version (Project Settings) | 22.x (coherente con `engines.node >= 22.12.0`) |
+
+Variables de entorno del proyecto (Project Settings → Environment Variables):
+
+- `NODE_ENV=production`
+- `MONGODB_URI`: base y usuario **propios de despliegue**, distintos de la base histórica y de `minimarket_entrega_test`.
+- `JWT_SECRET`: secreto propio de al menos 32 caracteres.
+- `CORS_ORIGINS`: origen exacto de la app, p. ej. `https://<proyecto>.vercel.app` (obligatorio en producción).
+- `CSRF_COOKIE_DOMAIN`: dejar vacío porque frontend y API comparten dominio.
+- `TRUST_PROXY`: `false` por defecto; solo cambiar por una lista explícita de IP/CIDR verificada. Nunca `true`.
+- Opcionales: `LOG_LEVEL`, `RATE_LIMIT_*`, `LOGIN_RATE_LIMIT_*`.
+
+El frontend usa `fetch` con `credentials: 'include'`; la cookie HttpOnly `minimarket_session` viaja a `/api` y la cookie legible `XSRF-TOKEN` se copia a la cabecera `X-CSRF-Token` en mutaciones. El JWT nunca se guarda en `localStorage`/`sessionStorage`. Los importes se muestran en ARS pero se envían y reciben como centavos enteros. La confirmación de venta y las operaciones de inventario/recepciones envían `Idempotency-Key`.
+
+### Funcionalidades del frontend
+
+Login con recuperación de sesión (`GET /api/auth/me`) y cierre de sesión; dashboard con datos reales; punto de venta con búsqueda unificada por nombre o código de barras (Enter agrega solo cuando el código es exacto), carrito, preview/confirmación y diálogo de ticket (imprimir, descargar PDF o no imprimir); productos, categorías, proveedores, inventario, ventas, pedidos de reposición, reportes, usuarios y perfil/configuración comercial. Las opciones de administración se ocultan al rol `seller`, sin que eso sustituya la autorización del backend.
+
+En «Punto de venta → Buscar productos», el botón «Recargar» fue reemplazado por **«Limpiar»**. Al activarlo se vacía el campo, desaparecen los resultados anteriores, el foco vuelve al input y se descarta cualquier búsqueda pendiente; no se emite una consulta nueva. El botón arranca deshabilitado, se habilita al escribir y vuelve a deshabilitarse al limpiar. La acción no toca el carrito, cantidades, precios, descuento, medio de pago ni preview/confirmación; para repetir una búsqueda con el texto vigente basta volver a escribir o reemitir `input`. No hay cambios en endpoints, OpenAPI ni servicios backend.
+
+La configuración comercial se editaba antes desde «Mi perfil»; ahora se encuentra en la pantalla independiente `#/settings`, accesible desde la opción «Configuración» del menú lateral ubicada debajo de «Mi perfil». Esa opción y la ruta están restringidas al rol `admin`: un `seller` que escriba `#/settings` es redirigido al dashboard. «Mi perfil» conserva para ambos roles los datos personales, la edición de nombre y apellido y el cambio de contraseña. Los endpoints `GET/PATCH /api/business-settings`, sus campos y sus permisos no se modificaron; los tickets y snapshots históricos tampoco.
+
+### Configuración de precios en productos (2026-11-28)
+
+Los modales **Nuevo producto** y **Editar producto** ofrecen `Costo + % ganancia` (`CALCULATED`) por defecto solo en el alta; la edición conserva la modalidad persistida. El select de «Modalidad de precio» tiene exactamente dos opciones, sin «Seleccionar...»; los selects de Categoría y Proveedor principal no se modificaron. En `CALCULATED`, costo y `% ganancia` son obligatorios y el precio de venta se muestra en pesos argentinos como campo de solo lectura, recalculado en tiempo real con la misma regla de ADR-004/ADR-035 del backend: centavos enteros, `P = profitPercentage × 100` derivado de la representación decimal canónica y `floor((costPriceCents × (10000 + P) + 5000) / 10000)` con un único half-up. El cliente **no envía** `salePriceCents`; el servidor calcula el precio. En `Precio manual` (`MANUAL`) se oculta `% ganancia`, el precio es obligatorio y editable, el costo es opcional y se serializa como `null` cuando está vacío (nunca `0`), junto con `profitPercentage: null`. Alternar modalidades conserva el precio manual escrito y recalcula el precio informado al volver a `CALCULATED`. No cambiaron contratos, validadores, servicios, OpenAPI ni persistencia del backend.
+
+### Filtros de categoría y proveedor en Productos (2026-11-29)
+
+Los selectores «Categoría» y «Proveedor» de la pantalla Productos se creaban vacíos en `render()`; las únicas peticiones de opciones estaban dentro de `openForm()`, que solo corre al abrir un modal. Por eso al entrar a la pantalla no había nada que seleccionar y el backend nunca recibía `categoryId` ni `supplierId`. Ahora `frontend/js/pages/products.js` carga ambos listados al abrir la pantalla, recorre todas las páginas (`limit: 100`, hasta agotar `totalPages`) y repuebla los selects conservando la opción «Todas las categorías» / «Todos los proveedores» y la selección vigente. Los filtros se envían juntos con `q` e `isActive` a los endpoints ya existentes; elegir la opción vacía omite solo ese parámetro. No se filtra la página actual en el navegador: el reinicio a la página 1, `total`, `totalPages` y el estado vacío siguen viniendo del backend.
+
+Las opciones de filtro incluyen categorías y proveedores inactivos, porque ADR-031/034 permite consultar relaciones conservadas; el modal de alta/edición mantiene su carga propia con `isActive: true` para asignaciones nuevas. Un fallo al cargar un tipo de opción se notifica por separado y no impide cargar el otro ni el listado de productos. No cambiaron endpoints, parámetros, envelopes, validadores, OpenAPI, modelos ni variables de entorno.
+
+Verificación: `tests/unit/frontendProductFilters.test.js` cubre los diez escenarios del delta (carga y paginación de opciones, filtros individual y combinado, combinación con búsqueda y estado, eliminación individual, paginación y contadores, sin coincidencias, errores parciales y regresión de alta/edición/desactivación) → **14/14, EXIT 0**. Suites focales de productos, formulario, contratos y catálogos → **114/114, EXIT 0**. La suite `frontendDashboardLowStock.test.js` sigue con sus **2 fallos preexistentes** por la edición ajena de `frontend/js/pages/dashboard.js`; no se modificó. `npm test` cerró con **1168 pruebas, 1159 aprobadas, 2 fallidas, 7 omitidas, EXIT 1**: son exactamente los 2 fallos conocidos más las 14 pruebas nuevas, aprobadas. Detalle y regresión completa en `modules/10-entrega.md`.
+
+### Limitaciones conocidas
+
+- El despliegue real en Vercel no fue ejecutado ni verificado: falta autenticarse, importar el repositorio y configurar las variables anteriores. La validación local no equivale a un deploy.
+- La impresión térmica física con Global TP-POS58-USB sigue pendiente (`07-tickets`, 31/32). El frontend abre el PDF en el navegador para imprimir; no hace impresión silenciosa.
+- El rate limit es en memoria: cada instancia de la Function mantiene su propio contador. En Vercel `TRUST_PROXY` permanece `false`; el adaptador usa la IP pública que la plataforma escribe en `X-Forwarded-For`, no un valor aportado por el cliente. No es un sustituto de Vercel Firewall.
+- No se creó ni modificó ninguna base productiva durante esta ronda.
+- La búsqueda parcial de código en el POS se resuelve escaneando hasta 100 productos activos; ADR-034 conserva `/api/products/search` solo por nombre y `/api/products/barcode/:code` como coincidencia exacta. Stock usa la ruta aditiva `/api/products/search/barcode` (ADR-039) y paginación del servidor con «Cargar más», sin ese tope; la coincidencia es por prefijo, no substring.
 
 ## Requisitos
 
@@ -64,11 +152,15 @@ La configuración se valida antes de conectar a MongoDB o abrir el puerto. Si fa
 ```bash
 npm run dev         # node --watch src/server.js
 npm start           # node src/server.js
+npm run dev:web     # API + frontend juntos (detener con Ctrl+C)
+npm run dev:frontend # solo servidor estático/proxy del frontend
 npm run seed:admin  # crea el primer admin de forma idempotente
 npm test            # node --test --test-concurrency=1
 ```
 
 `npm run db:prepare-entrega` prepara la base aislada `minimarket_entrega_test` sin insertar documentos. Requiere que el operador exporte explícitamente `ENTREGA_MONGODB_URI` y `ENTREGA_DB_CONFIRM=prepare`; no lee `.env` ni ejecuta el seed. Ver la [guía de preparación](docs/GUIA_PREPARACION_ENTREGA_DB.md).
+
+`npm run db:migrate-barcode-index` migra el índice global `barcodeNormalized_1` al índice único parcial `barcodeNormalized_partial_unique` en una base **de producción** autorizada. Por omisión solo hace dry-run; escribe únicamente con `BARCODE_MIGRATION_APPLY=apply` y confirmación del nombre exacto de la base. Rechaza `minimarket_entrega_test` y bases de prueba/históricas, no modifica documentos y no se ejecutó sobre bases reales en este cambio: la migración queda **pendiente como paso manual**. Comandos, comprobaciones y reversión están en la [guía de base de datos](docs/GUIA_PREPARACION_ENTREGA_DB.md#migración-opcional-del-índice-de-barcode-adr-037).
 
 ## Endpoints del módulo 01
 
@@ -94,9 +186,9 @@ Toda respuesta de error usa el sobre:
 - JWT HS256 en cookie HTTPOnly `minimarket_session` (`Path=/api`, `SameSite=Lax`, `Secure` en producción, 8 h). El `jti` se persiste en `Session` para permitir revocación efectiva.
 - Doble envío firmado de CSRF: cookie `XSRF-TOKEN` legible (`Path=/`) y cabecera `X-CSRF-Token`. Ver la sección siguiente.
 
-### Preparación para un futuro despliegue (no realizado)
+### Preparación para un futuro despliegue (contexto histórico)
 
-Esta sección describe **preparación documental**, no un despliegue ejecutado. El proyecto sigue siendo una API REST sin frontend y no se probó en producción.
+Esta sección se conserva como registro histórico: en su momento describía preparación documental sin frontend. La implementación actual (frontend, adaptador y configuración de Vercel) está en «Aplicación web local y Vercel». El despliegue real sigue sin ejecutarse.
 
 1. **HTTPS y cookies:** `NODE_ENV=production` activa `Secure` en la cookie de sesión. Sin HTTPS, el navegador no la acepta. La cookie JWT es `HttpOnly`, `Path=/api` y `SameSite=Lax`.
 2. **Proxy:** mantener `TRUST_PROXY=false` salvo que exista un proxy inverso de confianza. Desde D31 solo se acepta una lista explícita de IP/CIDR (p. ej. `127.0.0.1/32` si el proxy está en el mismo host); `true` y los saltos numéricos se rechazan en la validación de entorno. Los saltos numéricos fijos solo serían seguros si la topología y todas las rutas de acceso al backend estuvieran controladas; al no haber una topología verificada, D31 no los admite. Además de declarar el CIDR, el backend debe ser inalcanzable por una ruta directa que omita al proxy: si un cliente llega directamente desde una IP incluida en la lista, podría falsificar `X-Forwarded-For`. Con `TRUST_PROXY=true`, express-rate-limit emitía `ERR_ERL_PERMISSIVE_TRUST_PROXY` y un `X-Forwarded-For` suplantado creaba contadores distintos (prueba focal de D30); esa configuración ya no es aceptada.
@@ -171,23 +263,28 @@ Diez operaciones, todas con sesión válida de `admin` o `seller`. `GET` no exig
 
 ## Módulo 04: productos y precios
 
-Siete operaciones HTTP, todas con sesión válida de `admin` o `seller`. `GET` no exige CSRF; `POST` y `PATCH` sí. No hay `DELETE`: las bajas son lógicas y el código de barras nunca se libera.
+Ocho operaciones HTTP, todas con sesión válida de `admin` o `seller`. `GET` no exige CSRF; `POST` y `PATCH` sí. No hay `DELETE`: las bajas son lógicas y un código de barras informado sigue siendo único mientras exista (ADR-037 permite quitarlo con `PATCH barcode: null`, sin reasignarlo automáticamente).
 
 | Método | Ruta | CSRF | Descripción |
 |---|---|---|---|
 | POST | `/api/products` | Sí | Alta; calcula precio en `CALCULATED` y exige precio en `MANUAL` |
 | GET | `/api/products` | No | Listado paginado; no admite `q` |
 | GET | `/api/products/search` | No | Búsqueda parcial por `name`; exige `q` |
+| GET | `/api/products/search/barcode` | No | Búsqueda parcial por **prefijo** de barcode normalizado; exige `barcode` |
 | GET | `/api/products/barcode/:code` | No | Coincidencia exacta, activos e inactivos |
 | GET | `/api/products/:id` | No | Detalle por ObjectId |
 | PATCH | `/api/products/:id` | Sí | Edición comercial con `expectedVersion`; nunca escribe `stock` ni `isActive` |
 | PATCH | `/api/products/:id/status` | Sí | Única ruta que cambia `isActive`; exige `expectedVersion` |
 
-`search` y `barcode/:code` se registran antes de `/:id`. Los listados responden `{ items, page, limit, total, totalPages }` con `page=1`, `limit=20` (máx. `100`) y orden `createdAt DESC, _id DESC`. Aceptan `categoryId`, `supplierId` (pertenencia a `suppliers`, incluidos inactivos conservados) e `isActive` (`"true"`/`"false"`), combinados con AND. `q` es exclusivo de `/search`: se recorta, mide 1–100 puntos de código, es insensible a mayúsculas, escapa metacaracteres regex y solo consulta `name`. Parámetros desconocidos, repetidos, exponenciales, ObjectIds inválidos y `q` en el listado responden `400 VALIDATION_ERROR` con detalle por campo; nunca `422`.
+El `barcode` es **opcional** (ADR-037): ausencia o `null` significan "sin código", se devuelve como `null` y no se genera ningún valor ficticio; la identidad es el `ObjectId`. Si se informa se normaliza con `trim` → NFKC → mayúsculas, exige `^[A-Z0-9_-]{1,64}$`, conserva ceros iniciales y es único inclusive entre inactivos. En `PATCH`, omitir conserva, una cadena válida agrega/actualiza y `null` quita; la cadena vacía y los tipos inválidos responden `400 VALIDATION_ERROR`, y una colisión responde `409 CONFLICT`. Los productos sin código se encuentran por nombre en `/search` o en el listado y se venden desde el POS por `id`; sus snapshots y reportes conservan `barcode: null`.
+
+`search`, `search/barcode` y `barcode/:code` se registran antes de `/:id`. La búsqueda exacta por código sigue rechazando valores ausentes o inválidos: no existe una ruta para buscar "sin código". Los listados responden `{ items, page, limit, total, totalPages }` con `page=1`, `limit=20` (máx. `100`) y orden `createdAt DESC, _id DESC`. Aceptan `categoryId`, `supplierId` (pertenencia a `suppliers`, incluidos inactivos conservados) e `isActive` (`"true"`/`"false"`), combinados con AND. `q` es exclusivo de `/search`: se recorta, mide 1–100 puntos de código, es insensible a mayúsculas, escapa metacaracteres regex y solo consulta `name`. `barcode` es exclusivo de `/search/barcode`: se normaliza con la misma regla del alta, exige 1–64 caracteres `^[A-Z0-9_-]{1,64}$` y consulta `barcodeNormalized` con un prefijo anclado y escapado (no substring) para aprovechar el índice parcial de ADR-037; incluye activos e inactivos por omisión y comparte el envelope paginado. Parámetros desconocidos, repetidos, exponenciales, ObjectIds inválidos, `q` en el listado o en `/search/barcode` y `barcode` en el listado o en `/search` responden `400 VALIDATION_ERROR` con detalle por campo; nunca `422`.
 
 Las respuestas públicas omiten `barcodeNormalized`, `profitPercentageScaled`, `guardRevision`, `pendingOrderGuardRevision` y cualquier hash o token; `version` sí es pública. Los importes son centavos ARS enteros y `profitPercentage` se emite como número sin ceros decimales finales. La desactivación efectiva de un producto consulta el puerto `hasPendingOrders`; desde P4 de 08 existe un adaptador real que consulta los pedidos `pending` con la sesión de la transacción. Solo `pending` bloquea la baja (decisión E); `draft`, `received` y `cancelled` no. Un fallo de consulta, resultado inesperado o adaptador ausente conserva `unavailable` y bloquea con `409 CONFLICT` (fail-closed). La prioridad es adaptador explícito > adaptador real de 08 > `unavailable`. Toda respuesta de error mantiene el sobre de ADR-008.
 
-Las siete operaciones de productos están publicadas en `/api/docs.json` bajo el tag `Productos`, con esquemas para ambas modalidades de precio, parámetros, envelope paginado, CSRF y respuestas `400/401/403/404/409/429/500`. **Swagger UI no gestiona automáticamente las cookies de sesión ni el token CSRF**: un cliente debe conservar `minimarket_session` y `XSRF-TOKEN` y repetir este último en `X-CSRF-Token` en `POST`/`PATCH`.
+Las ocho operaciones de productos están publicadas en `/api/docs.json` bajo el tag `Productos`, con esquemas para ambas modalidades de precio, parámetros, envelope paginado, CSRF y respuestas `400/401/403/404/409/429/500`. **Swagger UI no gestiona automáticamente las cookies de sesión ni el token CSRF**: un cliente debe conservar `minimarket_session` y `XSRF-TOKEN` y repetir este último en `X-CSRF-Token` en `POST`/`PATCH`.
+
+La pantalla de Stock (`#/inventory`) reemplaza el `select` de productos por un único campo con debounce de 300 ms que busca nombre, código exacto y prefijo de código en paralelo, permite seleccionar un resultado por su `id` interno y ofrece «Cargar más» para alcanzar todas las páginas del servidor; los productos inactivos pueden recibir movimientos. No modifica las reglas de stock, cantidades, motivos, idempotencia ni el payload de `/api/inventory`.
 
 Las cuatro operaciones de inventario (`POST /api/inventory/entries`, `POST /api/inventory/adjustments`, `GET /api/inventory/stock`, `GET /api/inventory/movements`) están publicadas bajo el tag `Inventario`. Requieren JWT en cookie, roles `admin`/`seller` y `X-CSRF-Token` solo en los `POST`; las mutaciones exigen además `Idempotency-Key` (1..255 caracteres `[A-Za-z0-9._:-]`). Los esquemas y descripciones cubren replay, commit ambiguo y conflicto por clave reutilizada con carga distinta, sin exponer fingerprints, claves ni `stockRevision`. La integración con ventas (06/I4) ya descuenta stock mediante movimientos `sale` con la misma sesión transaccional. Desde P5 de 08, las recepciones incrementan stock con movimientos `purchaseOrderReceipt` en la sesión del pedido; la confirmación sigue sin escribir stock y solo incrementa el guarda técnico de ADR-033. Swagger sincronizó el enum de `StockMovement` y, desde P7 de 08, publica también las nueve operaciones de pedidos bajo el tag `Pedidos`, incluida la ruta de recepciones.
 
@@ -237,11 +334,15 @@ También está publicado en `/api/docs.json` bajo `Reportes`, con esquemas `TopP
 
 ### I3 — `GET /api/reports/low-stock`
 
-Query estricta: solo `page` (default 1) y `limit` (default 20, máx 100). No admite `from`/`to` ni filtros de categoría, proveedor o estado; parámetros desconocidos, repetidos, cero, negativos, decimales, exponenciales, enteros no seguros y conversiones silenciosas responden `400 VALIDATION_ERROR`. Envelope `{ items, page, limit, total, totalPages }` con orden `shortage DESC`, `stock ASC`, `productId ASC`; `total` cuenta todos los productos del filtro y no depende de la página.
+Query estricta: solo `page` (default 1) y `limit` (default 20, máx 100). No admite `from`/`to` ni filtros de categoría, proveedor o estado; parámetros desconocidos, repetidos, cero, negativos, decimales, exponenciales, enteros no seguros y conversiones silenciosas responden `400 VALIDATION_ERROR`. Envelope `{ items, page, limit, total, totalPages }` con orden `shortage DESC`, `stock ASC`, `productId ASC`; `total` cuenta los productos activos con `stock <= minStock` **antes de paginar** y no depende de la página.
 
-Se listan **todos los productos activos**, también los que tienen `shortage = 0`: `isActive` es el único filtro de catálogo. `shortage = max(0, minStock - stock)` admite stock negativo sin acotarlo y nunca corrige existencias. `pendingInOrder = sum(max(0, ordered - received))` se calcula solo sobre pedidos `status: 'pending'`, suma varios pedidos del mismo producto y excluye `draft`, `received` y `cancelled`; es un campo independiente que no se suma al stock ni se descuenta del faltante. Las dos colecciones se leen por separado sin fotografía transaccional; ante datos internos inválidos o fallos de lectura se responde `500 INTERNAL_ERROR` sin detalles de MongoDB. Solo lectura: cero escrituras, movimientos ni índices nuevos.
+Se listan **solo productos activos con `stock <= minStock`**: se incluyen stock negativo, cero e igual al mínimo, y se excluyen los superiores al mínimo y los inactivos. El filtro se aplica en el servicio antes de ordenar y paginar, sin filtrar una página ya devuelta en el navegador. `shortage = max(0, minStock - stock)` admite stock negativo sin acotarlo y nunca corrige existencias. `pendingInOrder = sum(max(0, ordered - received))` se calcula solo sobre pedidos `status: 'pending'`, suma varios pedidos del mismo producto y excluye `draft`, `received` y `cancelled`; es un campo independiente que no se suma al stock ni se descuenta del faltante. Las dos colecciones se leen por separado sin fotografía transaccional; ante datos internos inválidos o fallos de lectura se responde `500 INTERNAL_ERROR` sin detalles de MongoDB. Solo lectura: cero escrituras, movimientos ni índices nuevos.
 
 Está publicado en `/api/docs.json` bajo `Reportes` con los esquemas `LowStockProduct` y `LowStockReportResponse`, sesión `sessionCookie`, `GET` sin CSRF y errores `400/401/403/429/500` (sin `422`). La suite real es opt-in (`REPORTS_LOW_STOCK_ATLAS_TESTS=1`) y **se ejecutó**: 8/8 sobre la base aislada `minimarket_test_09_lowstock_atlas`, verificando activos con faltante cero, stock negativo, multipedido, estados terminales, paginación, enteros seguros y ausencia de escrituras. Focales I3 119/119; regresión final controlada única con los tres flags de reportes → 968 pruebas, 963 aprobadas, 0 fallidas, 5 omitidas, 28 suites, `EXIT 0`, con I1/I2/I3 Atlas en 8/8 cada una. I3 fue aprobado funcionalmente por el usuario; la auditoría I4 se registra abajo, sin archivar OpenSpec ni iniciar `10-entrega`.
+
+**Interpretación del Dashboard (2026-11-28, precisión I3 histórica):** en esa ronda el contrato de `/api/reports/low-stock` listaba todos los productos activos, también con `shortage = 0`, y la pantalla aplicaba su propia regla de presentación `stock ≤ minStock`: con mínimo 3, stock 8 y 4 quedaban fuera del indicador y de la tabla, mientras que stock 3, 2 y 0 entraban. El contador y la tabla usaban exactamente la misma colección filtrada (hasta 100 activos por carga). La vista del vendedor aplica la misma regla sobre `GET /api/products` y no consulta el reporte de administración.
+
+**Criterio vigente (2026-11-29, `15-low-stock-report-filter`):** el endpoint ya filtra `stock <= minStock` en el servidor antes de ordenar y paginar, así que Reportes y Dashboard comparten la misma regla y no dependen de un filtrado local. La precisión histórica quedó revocada; el detalle está en la sección I3 de este README y en `reference/07-registro-de-decisiones.md`.
 
 ### I4 — cierre técnico local
 
@@ -264,14 +365,17 @@ Veredicto: **Cierre técnico local de 09-reportes, 14/14, sin archivar OpenSpec*
 
 | Método | Ruta | Permisos | CSRF | Descripción |
 | --- | --- | --- | --- | --- |
-| GET | `/api/sales` | `admin` o `seller` | No | Listado paginado de todas las ventas; proyección pública y solo lectura (D32) |
+| GET | `/api/sales` | `admin` (todas) o `seller` (solo propias) | No | Listado paginado; proyección pública y solo lectura (D32/ADR-038) |
+| GET | `/api/sales/mine` | solo `seller` | No | Resumen de hoy y últimas cinco ventas propias para el Dashboard (ADR-038) |
 | POST | `/api/sales/preview` | `admin` o `seller` | Sí | Calcula importes y déficit sin escribir; emite un `revisionToken` con TTL de 10 minutos |
 | POST | `/api/sales` | `admin` o `seller` | Sí | Confirma de forma transaccional; exige además la cabecera `Idempotency-Key` |
 | GET | `/api/sales/:id` | `admin` o cualquier `seller` propietario | No | Detalle de la venta para reconciliación; sin CSRF por ser lectura |
 | GET | `/api/sales/:id/ticket` | `admin` o el `seller` propietario | No | Ticket PDF térmico histórico no fiscal de 58 mm (07-I4); sin CSRF ni cuerpo |
 | PATCH | `/api/sales/:id/cancel` | `admin` o el `seller` propietario | Sí | Cancela una sola vez con motivo obligatorio y reposición exacta; **no** usa `Idempotency-Key` |
 
-`GET /api/sales` admite solo `page` (default `1`) y `limit` (default `20`, máximo `100`); cualquier otro parámetro se rechaza con `400 VALIDATION_ERROR`. Devuelve `{ items, page, limit, total, totalPages }` ordenado por `createdAt DESC, _id DESC`, con la misma proyección pública del detalle: nunca aparecen `confirmation`, revisiones técnicas, tokens ni claves de idempotencia. No escribe ventas, movimientos, contadores ni registros de idempotencia. Admin y seller consultan el listado general; esa visibilidad **no** amplía sus permisos sobre detalle, ticket ni cancelación, que para el seller siguen limitados a sus propias ventas (D9/D16).
+`GET /api/sales` admite solo `page` (default `1`) y `limit` (default `20`, máximo `100`); cualquier otro parámetro se rechaza con `400 VALIDATION_ERROR`. Devuelve `{ items, page, limit, total, totalPages }` ordenado por `createdAt DESC, _id DESC`, con la misma proyección pública del detalle: nunca aparecen `confirmation`, revisiones técnicas, tokens ni claves de idempotencia. No escribe ventas, movimientos, contadores ni registros de idempotencia. Según ADR-038, un admin consulta el listado general y un seller solo sus propias ventas, con `total` acotado a su historial; esa visibilidad **no** amplía sus permisos sobre detalle, ticket ni cancelación, que para el seller siguen limitados a sus propias ventas (D9/D16).
+
+`GET /api/sales/mine` está reservado al seller y no acepta ningún parámetro de consulta: `sellerId`, `from`, `to`, `status`, `page`, `limit` y cualquier otro nombre se rechazan con `400 VALIDATION_ERROR` antes de consultar. La identidad se toma de la sesión autenticada y se convierte a `ObjectId` antes de la agregación, porque MongoDB no castea el `$match` como lo hace `find()`. Devuelve `{ summary, items }` en una sola lectura: `summary` cuenta las ventas confirmadas propias del día y suma su `totalCents` entre el inicio y el final del día en `America/Argentina/Buenos_Aires` (`from` inclusivo, `to` exclusivo), con centavos enteros; `items` son hasta cinco ventas propias de cualquier día, ordenadas `createdAt DESC, _id DESC`, con la proyección pública y las canceladas incluidas con su auditoría. Sin ventas propias, el resumen es cero y `items` está vacío. Es lectura sin CSRF; un admin recibe `403` y conserva `GET /api/reports/sales`. El Dashboard del seller usa esta operación para «Mis ventas de hoy», «Mi facturación de hoy» y «Mis últimas ventas»; el del admin y las tarjetas de stock/catálogo no cambian. Las fechas del historial se muestran con reloj de 24 h en `America/Argentina/Buenos_Aires`, de modo que la medianoche es `00:xx` y no `12:xx` sin AM/PM. No se agrega ninguna variable de entorno: ADR-038 no introduce cambios en `.env.example`.
 
 Flujo: primero se llama al preview con `items` (`productId`, `quantity`), `discount`, `paymentMethod` y `acceptsNegativeStock` opcional. El token-resultado se envía como `revisionToken` en la confirmación, junto con la misma carga comercial y una `Idempotency-Key` de 1..255 caracteres `[A-Za-z0-9._:-]`. El token es un HMAC-SHA256 de tres segmentos con payload Base64URL legible: firma, **no cifra**; lleva revisiones de precio y stock, `deficitFinal` por renglón y la huella del preview, todas firmadas, sin publicarlas como propiedades JSON.
 

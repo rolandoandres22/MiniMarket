@@ -9,6 +9,10 @@ const MAX_NOTE_POINTS = 500;
  * La clave de idempotencia NO es un campo del cuerpo: se valida aparte, desde
  * la cabecera `Idempotency-Key`, reutilizando el contrato ya aprobado de 05.
  * El resultado de esta función es interno; nunca debe registrarse en logs.
+ *
+ * @param {string} value Valor crudo de la cabecera `Idempotency-Key`.
+ * @returns {string} Clave validada, sin transformación.
+ * @throws {HttpError} Si la cabecera falta, se repite o no cumple el formato.
  */
 export function validatePurchaseOrderIdempotencyHeader(value) {
   return validateIdempotencyKey(value);
@@ -22,7 +26,15 @@ export const PURCHASE_ORDER_VALID_STATUSES = Object.freeze([
   'cancelled'
 ]);
 
-/** Utilidad pura para filtros/consultas futuras; no cambia el estado de nada. */
+/**
+ * Utilidad pura para filtros/consultas futuras; no cambia el estado de nada.
+ * Comprueba que el valor figure entre los estados permitidos del pedido.
+ *
+ * @param {string} value Estado recibido en la consulta.
+ * @param {string} [field='status'] Nombre del campo para el mensaje de error.
+ * @returns {string} El mismo estado, ya validado.
+ * @throws {HttpError} Si el estado no está entre los permitidos.
+ */
 export function validatePurchaseOrderStatus(value, field = 'status') {
   const details = [];
   if (!PURCHASE_ORDER_VALID_STATUSES.includes(value)) {
@@ -60,6 +72,13 @@ const INTERNAL_FIELDS = new Map([
   ['__v', 'Campo técnico no modificable']
 ]);
 
+/**
+ * Exige que el cuerpo sea un objeto JSON, ni arreglo ni `null`.
+ *
+ * @param {*} body Cuerpo crudo recibido por el controlador.
+ * @returns {Object} El mismo cuerpo ya comprobado.
+ * @throws {HttpError} Si el cuerpo no es un objeto.
+ */
 function asObject(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw validationError([fieldError('body', 'El cuerpo debe ser un objeto JSON')]);
@@ -67,14 +86,41 @@ function asObject(body) {
   return body;
 }
 
+/**
+ * Comprueba si una clave es propia del objeto, sin mirar su prototipo.
+ *
+ * @param {Object} object Objeto a inspeccionar.
+ * @param {string} key Clave buscada.
+ * @returns {boolean} `true` si la clave pertenece directamente al objeto.
+ */
 function hasOwn(object, key) {
   return Object.prototype.hasOwnProperty.call(object, key);
 }
 
+/**
+ * Agrega un error de campo al arreglo de detalles de validación.
+ *
+ * @param {Array} details Lista de errores acumulados.
+ * @param {string} field Ruta del campo inválido.
+ * @param {string} message Mensaje de error ya definido en el validador.
+ * @returns {void}
+ */
 function push(details, field, message) {
   details.push(fieldError(field, message));
 }
 
+/**
+ * Detecta claves no permitidas y campos técnicos vedados al cliente.
+ * `allowInternal` habilita excepciones controladas, como `version`.
+ *
+ * @param {Object} source Objeto del cuerpo a revisar.
+ * @param {string[]} allowed Nombres de campo aceptados.
+ * @param {Array} details Lista de errores acumulados.
+ * @param {Object} [options] Ajustes para objetos anidados.
+ * @param {string} [options.prefix=''] Prefijo de la ruta del campo.
+ * @param {string[]} [options.allowInternal=[]] Campos técnicos permitidos.
+ * @returns {void}
+ */
 function rejectUnknown(source, allowed, details, { prefix = '', allowInternal = [] } = {}) {
   for (const key of Object.keys(source).sort()) {
     const field = prefix ? `${prefix}.${key}` : key;
@@ -88,6 +134,17 @@ function rejectUnknown(source, allowed, details, { prefix = '', allowInternal = 
   }
 }
 
+/**
+ * Marca como inválidos los campos calculados o de auditoría del servidor.
+ * A diferencia de `rejectUnknown`, solo revisa la tabla de campos internos.
+ *
+ * @param {Object} source Objeto del cuerpo a revisar.
+ * @param {Array} details Lista de errores acumulados.
+ * @param {Object} [options] Ajustes para objetos anidados.
+ * @param {string} [options.prefix=''] Prefijo de la ruta del campo.
+ * @param {string[]} [options.allowInternal=[]] Campos técnicos permitidos.
+ * @returns {void}
+ */
 function rejectInternal(source, details, { prefix = '', allowInternal = [] } = {}) {
   for (const key of Object.keys(source).sort()) {
     if (!INTERNAL_FIELDS.has(key) || allowInternal.includes(key)) continue;
@@ -96,6 +153,15 @@ function rejectInternal(source, details, { prefix = '', allowInternal = [] } = {
   }
 }
 
+/**
+ * Normaliza una nota opcional recortando espacios y limitando su longitud.
+ * El valor ausente se deja pasar; un tipo distinto de cadena se reporta.
+ *
+ * @param {*} value Nota cruda recibida en el cuerpo.
+ * @param {Array} details Lista de errores acumulados.
+ * @param {string} [field='note'] Nombre del campo para los mensajes.
+ * @returns {string|undefined} Nota recortada o `undefined` si no es válida.
+ */
 function validateNote(value, details, field = 'note') {
   if (value === undefined) return undefined;
   if (typeof value !== 'string') {
@@ -110,6 +176,16 @@ function validateNote(value, details, field = 'note') {
   return trimmed;
 }
 
+/**
+ * Valida las líneas solicitadas de un pedido y devuelve solo las completas.
+ * Rechaza el arreglo vacío, los objetos inválidos, los campos desconocidos,
+ * los productos repetidos y las cantidades fuera de rango.
+ *
+ * @param {*} value Valor crudo de `items`.
+ * @param {Array} details Lista de errores acumulados.
+ * @returns {Array<{productId: string, quantity: number}>|undefined} Líneas
+ *   normalizadas, o `undefined` si no hay ninguna válida.
+ */
 function validateItems(value, details) {
   if (!Array.isArray(value) || value.length === 0) {
     push(details, 'items', 'El pedido debe tener al menos un producto');
@@ -153,6 +229,10 @@ function validateItems(value, details) {
 /**
  * DTO de creación: `draft` with supplier + productos y cantidades solicitadas.
  * No acepta `received`, `receipts`, `orderNumber`, `status` ni auditoría.
+ *
+ * @param {Object} body Cuerpo del pedido a crear.
+ * @returns {{supplierId: string, items: Array}} Proveedor y líneas solicitadas.
+ * @throws {HttpError} Si el cuerpo tiene caminos inválidos o faltan datos.
  */
 export function validatePurchaseOrderCreate(body) {
   const source = asObject(body);
@@ -170,6 +250,11 @@ export function validatePurchaseOrderCreate(body) {
 /**
  * DTO de edición: misma composición que el alta, con `version` obligatoria
  * para control optimista. La semántica de estados se valida en P4/P5.
+ *
+ * @param {Object} body Cuerpo del pedido a editar.
+ * @returns {{supplierId: string, items: Array, version: number}} Datos
+ *   normalizados junto con la versión esperada.
+ * @throws {HttpError} Si falta la versión o hay campos inválidos.
  */
 export function validatePurchaseOrderUpdate(body) {
   const source = asObject(body);
@@ -194,10 +279,16 @@ export function validatePurchaseOrderUpdate(body) {
  * genera el servidor en P5. El DTO normalizado NO contiene ninguno de los dos,
  * de modo que la huella canónica futura no dependa de datos manipulables.
  * No se ejecuta ninguna escritura ni se acumula `received`.
+ *
+ * @param {Object} body Cuerpo de la recepción a validar.
+ * @returns {{items: Array, note?: string}} Líneas recibidas y nota opcional.
+ * @throws {HttpError} Si las líneas o la nota no cumplen el contrato.
  */
 export function validatePurchaseOrderReceive(body) {
   const source = asObject(body);
   const details = [];
+  // IMPORTANTE: La huella de la recepción no debe depender de campos
+  // manipulables: la clave viaja en la cabecera y `originRef` lo genera el servidor.
   const internalAllowed = ['note'];
   rejectUnknown(source, ['items', 'note'], details, { allowInternal: internalAllowed });
   rejectInternal(source, details, { allowInternal: internalAllowed });
@@ -242,6 +333,15 @@ export function validatePurchaseOrderReceive(body) {
   return { items, ...(note !== undefined ? { note } : {}) };
 }
 
+/**
+ * Exige un motivo no vacío para el cierre, apoyándose en la nota común.
+ * Si la nota ya falló, no agrega un segundo error para el mismo campo.
+ *
+ * @param {*} value Motivo crudo del cuerpo.
+ * @param {Array} details Lista de errores acumulados.
+ * @param {string} [field='reason'] Nombre del campo para los mensajes.
+ * @returns {string|undefined} Motivo recortado o `undefined` si no es válido.
+ */
 function validateRequiredReason(value, details, field = 'reason') {
   const reason = validateNote(value, details, field);
   if (details.some((detail) => detail.field === field)) return undefined;
@@ -259,6 +359,10 @@ function validateRequiredReason(value, details, field = 'reason') {
 /**
  * DTO de cierre administrativo: solo el motivo. `closureOutcome` es derivado
  * y nunca se acepta del cliente; se calcula en el servicio por producto.
+ *
+ * @param {Object} body Cuerpo del cierre administrativo.
+ * @returns {{reason: string}} Motivo obligatorio ya normalizado.
+ * @throws {HttpError} Si el motivo falta, está vacío o hay caminos extraños.
  */
 export function validatePurchaseOrderClose(body) {
   const source = asObject(body);
@@ -274,6 +378,10 @@ export function validatePurchaseOrderClose(body) {
 /**
  * DTO de cancelación: motivo opcional (04:22 solo lo exige al cerrar). Se
  * rechazan derivados y caminos técnicos; la auditoría la fija el servidor.
+ *
+ * @param {Object} [body={}] Cuerpo de la cancelación; puede venir vacío.
+ * @returns {Object} `{ reason }` si se informó, o `{}` si no hay motivo.
+ * @throws {HttpError} Si el motivo no es cadena o aparecen campos no permitidos.
  */
 export function validatePurchaseOrderCancel(body = {}) {
   const source = asObject(body ?? {});
@@ -286,7 +394,15 @@ export function validatePurchaseOrderCancel(body = {}) {
   return reason === undefined ? {} : { reason };
 }
 
-/** Identificador de ruta: los IDs malformados son 400, no 404. */
+/**
+ * Identificador de ruta: los IDs malformados son 400, no 404.
+ * Centraliza el formato para que todas las rutas de pedidos coincidan.
+ *
+ * @param {string} value Identificador recibido en `req.params`.
+ * @param {string} [field='id'] Nombre del campo para el mensaje de error.
+ * @returns {string} ObjectId validado.
+ * @throws {HttpError} Si el identificador no tiene formato válido.
+ */
 export function validatePurchaseOrderObjectId(value, field = 'id') {
   const details = [];
   const id = validateObjectId(value, field, details);
@@ -294,6 +410,19 @@ export function validatePurchaseOrderObjectId(value, field = 'id') {
   return id;
 }
 
+/**
+ * Convierte un entero decimal de la query en número seguro dentro de un rango.
+ * El valor ausente usa `fallback`; el inválido se registra en `details`.
+ *
+ * @param {*} value Valor crudo del parámetro de consulta.
+ * @param {string} field Nombre del parámetro para los mensajes.
+ * @param {Array} details Lista de errores acumulados.
+ * @param {Object} options Reglas de conversión.
+ * @param {number} options.fallback Valor usado si el parámetro no viene.
+ * @param {number} options.min Mínimo aceptado.
+ * @param {number} options.max Máximo aceptado.
+ * @returns {number|undefined} Entero validado, fallback o `undefined` si falló.
+ */
 function parsePositiveQueryInteger(value, field, details, { fallback, min, max }) {
   if (value === undefined) return fallback;
   if (typeof value !== 'string' || !/^\d+$/.test(value)) {
@@ -311,6 +440,12 @@ function parsePositiveQueryInteger(value, field, details, { fallback, min, max }
 /**
  * Filtros previstos por los índices del diseño y paginación acotada.
  * No se aceptan campos técnicos ni opciones de consulta arbitrarias.
+ *
+ * @param {Object} [query={}] Parámetros crudos de la query de listado.
+ * @returns {{supplierId: string|undefined, status: string|undefined,
+ *   page: number, limit: number, skip: number}} Filtros y paginación listos
+ *   para la consulta; `skip` se deriva de `page` y `limit`.
+ * @throws {HttpError} Si hay filtros desconocidos o valores fuera de rango.
  */
 export function validatePurchaseOrderListQuery(query = {}) {
   const source = query && typeof query === 'object' && !Array.isArray(query) ? query : {};

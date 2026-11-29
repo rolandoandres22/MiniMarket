@@ -22,6 +22,13 @@ const userSchema = new Schema(
     timestamps: true,
     toJSON: {
       virtuals: true,
+      /**
+       * Serializa el usuario con `id` público y sin campos internos.
+       * Quita explícitamente `passwordHash` para que el hash nunca llegue al JSON.
+       * @param {import('mongoose').Document} doc Documento original de Mongoose.
+       * @param {Object} ret Representación plana que se va a serializar.
+       * @returns {Object} La representación pública del usuario.
+       */
       transform(doc, ret) {
         ret.id = doc._id.toString();
         delete ret._id;

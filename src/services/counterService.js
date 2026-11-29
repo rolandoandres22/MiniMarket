@@ -12,6 +12,9 @@ export const COUNTER_INITIAL_SEQUENCE = 0;
 /**
  * Identifica únicamente el E11000 del índice único de `Counter.key`.
  * Otros E11000 no se tratan como carrera de inicialización.
+ *
+ * @param {*} error Error de escritura a examinar.
+ * @returns {boolean} `true` solo si el error proviene del índice único de `key`.
  */
 export function isCounterKeyDuplicateError(error) {
   if (!error || error.code !== 11000) {
@@ -34,6 +37,12 @@ export function isCounterKeyDuplicateError(error) {
  * Ante una carrera de inicializaciones, el perdedor recibe E11000 del índice
  * único, relee el documento ajeno y continúa. No reintenta a ciegas, no crea
  * un documento alternativo y no interpreta E11000 como TransientTransactionError.
+ *
+ * @param {*} CounterModel Modelo Mongoose del contador, con `updateOne` y `findOne`.
+ * @param {{key?: string}} [options={}] Clave del contador; por defecto la de numeración de ventas.
+ * @returns {Promise<*>} Documento del contador, ya existente o recién creado.
+ * @throws {TypeError} Lanza si `CounterModel` no es usable.
+ * @throws {Error} Lanza si no se puede crear ni leer el contador tras la colisión.
  */
 export async function ensureCounter(CounterModel, { key = SALE_NUMBER_COUNTER_KEY } = {}) {
   if (!CounterModel || typeof CounterModel.updateOne !== 'function') {
@@ -42,6 +51,9 @@ export async function ensureCounter(CounterModel, { key = SALE_NUMBER_COUNTER_KE
 
   let duplicated = false;
   try {
+    // IMPORTANTE: el upsert con `$setOnInsert` crea el contador una sola vez y
+    // nunca sobrescribe la secuencia ya persistida; por eso la numeración sigue
+    // siendo atómica aunque dos procesos intenten inicializarlo a la par.
     await CounterModel.updateOne(
       { key },
       { $setOnInsert: { sequence: COUNTER_INITIAL_SEQUENCE } },

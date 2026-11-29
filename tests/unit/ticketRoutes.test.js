@@ -18,6 +18,8 @@ function buildRouterApp({ role = 'seller', authenticated = true } = {}) {
 
   const saleController = {
     list(req, res) { seen.push('list'); res.status(200).json({ items: [] }); },
+    // ADR-038: el router nueva exige el handler estático /mine antes de /:id.
+    mine(req, res) { seen.push('mine'); res.status(200).json({ route: 'mine' }); },
     preview(req, res) { seen.push('preview'); res.status(200).json({ route: 'preview' }); },
     confirm(req, res) { seen.push('confirm'); res.status(201).json({ route: 'confirm' }); },
     getById(req, res) { seen.push('detail'); res.status(200).json({ route: 'detail' }); },

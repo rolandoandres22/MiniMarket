@@ -15,6 +15,11 @@ const MAX_COUNT = 999999999;
 const MAX_SAFE = Number.MAX_SAFE_INTEGER;
 
 export class PurchaseOrderSuggestionDataError extends Error {
+  /**
+   * Crea el error con el mensaje recibido y un código estable para la capa HTTP.
+   *
+   * @param {string} message - Motivo por el que los datos internos no son válidos.
+   */
   constructor(message) {
     super(message);
     this.name = 'PurchaseOrderSuggestionDataError';
@@ -22,10 +27,26 @@ export class PurchaseOrderSuggestionDataError extends Error {
   }
 }
 
+/**
+ * Interrumpe el cálculo con un error de datos internos y el mensaje indicado.
+ *
+ * @param {string} message - Explicación del valor inválido encontrado.
+ * @throws {PurchaseOrderSuggestionDataError} siempre que se invoca.
+ */
 function invalid(message) {
   throw new PurchaseOrderSuggestionDataError(message);
 }
 
+/**
+ * Comprueba que un valor sea un entero seguro dentro de los límites dados.
+ *
+ * @param {*} value - Valor a comprobar.
+ * @param {string} field - Nombre del campo, usado en el mensaje de error.
+ * @param {object} [options] - Opciones destructuradas como `{ min, max }`.
+ * @param {number} [options.min=-MAX_SAFE] - Límite inferior autorizado.
+ * @param {number} [options.max=MAX_SAFE] - Límite superior autorizado.
+ * @returns {number} El valor original cuando pasa la comprobación.
+ */
 function safeInteger(value, field, { min = -MAX_SAFE, max = MAX_SAFE } = {}) {
   if (!Number.isSafeInteger(value) || value < min || value > max) {
     invalid(`${field} debe ser un entero seguro dentro del rango autorizado`);
@@ -33,6 +54,14 @@ function safeInteger(value, field, { min = -MAX_SAFE, max = MAX_SAFE } = {}) {
   return value;
 }
 
+/**
+ * Suma dos cantidades y verifica que el resultado siga siendo seguro y no negativo.
+ *
+ * @param {number} left - Primer sumando.
+ * @param {number} right - Segundo sumando.
+ * @param {string} field - Campo al que pertenece la suma, para el mensaje de error.
+ * @returns {number} La suma verificada.
+ */
 function addSafe(left, right, field) {
   const total = left + right;
   if (!Number.isSafeInteger(total) || total < 0) {
@@ -55,6 +84,13 @@ export function calculateShortage(stock, minStock) {
   return faltante;
 }
 
+/**
+ * Normaliza un identificador interno a cadena y descarta los que están vacíos.
+ * Acepta objetos con `toString`, como los ObjectId de Mongoose.
+ *
+ * @param {*} value - Identificador a normalizar.
+ * @returns {string} El identificador como texto no vacío.
+ */
 function idOf(value) {
   if (value === null || value === undefined) {
     invalid('identificador ausente en datos internos');
@@ -68,10 +104,24 @@ function idOf(value) {
   return id;
 }
 
+/**
+ * Convierte un identificador a minúsculas para usarlo como clave de agrupación.
+ *
+ * @param {*} value - Identificador a normalizar.
+ * @returns {string} Clave en minúsculas.
+ */
 function keyOf(value) {
   return idOf(value).toLowerCase();
 }
 
+/**
+ * Verifica que el valor sea un arreglo y devuelve una copia superficial.
+ * La copia evita ordenar o editar el arreglo recibido desde afuera.
+ *
+ * @param {*} value - Presunto arreglo.
+ * @param {string} field - Nombre del campo para los mensajes de error.
+ * @returns {Array} Copia del arreglo original.
+ */
 function listOf(value, field) {
   if (!Array.isArray(value)) {
     invalid(`${field} debe ser una arreglo`);
@@ -80,9 +130,22 @@ function listOf(value, field) {
   return value.slice();
 }
 
+/**
+ * Reúne las unidades ya pedidas por producto en un Map de claves normalizadas.
+ * Acepta Map, arreglo de `{ productId, quantity }` u objeto y suma repetidos.
+ *
+ * @param {Map|Array|object|undefined} pendingByProduct - Pendientes por producto.
+ * @returns {Map<string, number>} Cantidad acumulada por clave de producto.
+ */
 function pendingMap(pendingByProduct) {
   const result = new Map();
 
+  /**
+   * Acumula una cantidad pendiente bajo la clave en minúsculas del producto.
+   *
+   * @param {*} productIdRaw - Identificador del producto.
+   * @param {number} quantityRaw - Unidades pendientes en pedidos anteriores.
+   */
   function add(productIdRaw, quantityRaw) {
     const key = keyOf(productIdRaw);
     const quantity = safeInteger(quantityRaw, 'pendingInOrder', { min: 0, max: MAX_COUNT });
@@ -111,6 +174,13 @@ function pendingMap(pendingByProduct) {
   invalid('pendingByProduct debe ser arreglo, Map u objeto');
 }
 
+/**
+ * Indexa los proveedores recibidos por identificador en minúsculas.
+ * Valida los campos que se usan y guarda nombre comercial y estado.
+ *
+ * @param {Array} suppliers - Proveedores del catálogo.
+ * @returns {Map<string, {supplierId: string, businessName: string, isActive: boolean}>} Índice de proveedores.
+ */
 function supplierIndex(suppliers) {
   const index = new Map();
   for (const supplier of listOf(suppliers, 'suppliers')) {
@@ -133,6 +203,12 @@ function supplierIndex(suppliers) {
   return index;
 }
 
+/**
+ * Lista sin repetir las claves de los proveedores asociados a un producto.
+ *
+ * @param {object} product - Producto con `suppliers` opcional.
+ * @returns {string[]} Claves normalizadas de proveedores asociados.
+ */
 function associatedIds(product) {
   const result = [];
   const seen = new Set();
@@ -148,6 +224,14 @@ function associatedIds(product) {
   return result;
 }
 
+/**
+ * Determina el proveedor principal a partir de la declaración del producto.
+ * Sin una declaración confiable devuelve `null` en vez de inferirlo por orden.
+ *
+ * @param {object} product - Producto con `primarySupplierId` y/o `suppliers`.
+ * @param {string[]} associated - Claves de proveedores asociados ya calculadas.
+ * @returns {string|null} Clave del proveedor principal o `null`.
+ */
 function resolvePrimary(product, associated) {
   const explicit = product.primarySupplierId === undefined || product.primarySupplierId === null
     ? null
@@ -174,6 +258,15 @@ function resolvePrimary(product, associated) {
   return unique[0] ?? null;
 }
 
+/**
+ * Elige el aviso a mostrar cuando la asignación principal no es usable.
+ * Devuelve `undefined` cuando no hay nada que advertir.
+ *
+ * @param {string|null} primary - Clave del proveedor principal.
+ * @param {Map} suppliers - Índice de proveedores con sus estados.
+ * @param {Array} alternatives - Alternativos activos disponibles.
+ * @returns {string|undefined} Texto de advertencia o `undefined`.
+ */
 function warningFor(primary, suppliers, alternatives) {
   if (!primary) {
     return 'Falta la asignación de proveedor principal; seleccione manualmente';
@@ -190,6 +283,13 @@ function warningFor(primary, suppliers, alternatives) {
   return undefined;
 }
 
+/**
+ * Compara dos filas por identificador para ordenarlas de forma determinista.
+ *
+ * @param {object} left - Primera fila, con `supplierId` o `productId`.
+ * @param {object} right - Segunda fila, con `supplierId` o `productId`.
+ * @returns {number} Resultado de `localeCompare` entre ambos identificadores.
+ */
 function compareById(left, right) {
   return String(left.supplierId ?? left.productId).localeCompare(
     String(right.supplierId ?? right.productId)
@@ -198,6 +298,9 @@ function compareById(left, right) {
 
 /**
  * Construye grupos por proveedor principal.
+ *
+ * Incluye solo productos con faltante, mantiene el pendiente separado del
+ * faltante y ordena grupos e ítems por identificador para dar un resultado estable.
  *
  * @param {object} input
  * @param {Array} input.products - `{ productId, name, barcode, stock, minStock, suppliers, primarySupplierId? }`

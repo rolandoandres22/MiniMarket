@@ -16,6 +16,13 @@ const safeInteger = {
   message: 'Debe ser un entero seguro'
 };
 
+/**
+ * Detecta referencias repetidas dentro de una lista de productos.
+ * Ignora null y undefined y compara en minúsculas, de modo que dos valores
+ * iguales en texto cuenten como duplicado aunque difieran en mayúsculas.
+ * @param {Array<*>} values Identificadores a revisar.
+ * @returns {boolean} true si algún valor aparece más de una vez.
+ */
 function hasDuplicates(values) {
   const seen = new Set();
   for (const value of values) {
@@ -65,6 +72,9 @@ const receiptLineSchema = new Schema(
 
 const receiptSchema = new Schema(
   {
+    // IMPORTANTE: cada recepción persiste su `idempotencyKey` para vincularla con
+    // el registro idempotente de la request original.
+    // Esa clave se oculta en JSON: es auditoría, no parte del DTO público.
     // Auditoría interna: se persiste para vincular la recepción con la clave
     // idempotente, pero no se expone en el DTO público.
     idempotencyKey: {
@@ -73,6 +83,13 @@ const receiptSchema = new Schema(
       minlength: 1,
       maxlength: MAX_IDEMPOTENCY_KEY,
       validate: {
+        /**
+         * Comprueba que la clave de idempotencia use solo caracteres permitidos.
+         * El patrón excluye espacios y símbolos para que la clave viaje segura
+         * como cabecera HTTP.
+         * @param {string} value Clave informada en la recepción.
+         * @returns {boolean} true si la clave coincide con el patrón.
+         */
         validator: (value) => IDEMPOTENCY_KEY_PATTERN.test(value),
         message: 'La clave de idempotencia contiene caracteres no permitidos'
       }
@@ -83,10 +100,22 @@ const receiptSchema = new Schema(
     note: {
       type: String,
       default: undefined,
+      /**
+       * Recorta los espacios delante y detrás de la nota de la recepción.
+       * Solo toca cadenas; deja pasar undefined para que el valor siga ausente.
+       * @param {*} value Nota tal como llegó en el cuerpo de la request.
+       * @returns {*} La nota sin espacios periféricos o el valor original.
+       */
       set(value) {
         return typeof value === 'string' ? value.trim() : value;
       },
       validate: {
+        /**
+         * Limita la nota de la recepción a 500 puntos de código Unicode.
+         * Admite que no venga nota, pero rechaza el texto demasiado extenso.
+         * @param {*} value Nota ya recortada por el setter.
+         * @returns {boolean} true si está ausente o dentro del límite.
+         */
         validator(value) {
           return value === undefined || countCodePoints(value) <= MAX_NOTE_POINTS;
         },
@@ -98,10 +127,22 @@ const receiptSchema = new Schema(
       required: true,
       validate: [
         {
+          /**
+           * Exige que la recepción incluya al menos una línea de producto.
+           * Una recepción vacía no tendría efecto sobre el stock y se rechaza.
+           * @param {*} value Arreglo de líneas que Mongoose está validando.
+           * @returns {boolean} true si es un arreglo no vacío.
+           */
           validator: (value) => Array.isArray(value) && value.length > 0,
           message: 'La recepción debe tener al menos una línea'
         },
         {
+          /**
+           * Prohíbe que un mismo producto aparezca dos veces en una recepción.
+           * Reutiliza hasDuplicates para no aplicar dos veces el mismo movimiento.
+           * @param {*} value Arreglo de líneas de la recepción.
+           * @returns {boolean} true si no hay productos repetidos.
+           */
           validator: (value) => !hasDuplicates(value.map((line) => line.productId)),
           message: 'No se permiten productos duplicados en una recepción'
         }
@@ -127,10 +168,22 @@ const purchaseOrderSchema = new Schema(
       required: true,
       validate: [
         {
+          /**
+           * Exige que el pedido incluya al menos un producto en sus ítems.
+           * Un pedido vacío no tendría sentido comercial y se rechaza.
+           * @param {*} value Arreglo de ítems que Mongoose está validando.
+           * @returns {boolean} true si es un arreglo no vacío.
+           */
           validator: (value) => Array.isArray(value) && value.length > 0,
           message: 'El pedido debe tener al menos un producto'
         },
         {
+          /**
+           * Prohíbe repetir un producto dentro del mismo pedido.
+           * Reutiliza hasDuplicates para detectar las referencias ya vistas.
+           * @param {*} value Arreglo de ítems del pedido.
+           * @returns {boolean} true si todos los productos son distintos.
+           */
           validator: (value) => !hasDuplicates(value.map((item) => item.productId)),
           message: 'No se permiten productos duplicados en el pedido'
         }
@@ -142,6 +195,12 @@ const purchaseOrderSchema = new Schema(
     closureReason: {
       type: String,
       default: undefined,
+      /**
+       * Recorta los espacios del motivo de cierre antes de persistirlo.
+       * No impone longitud: la exigencia de motivo no vacío vive en el pre-validate.
+       * @param {*} value Motivo tal como llegó en el cuerpo de la request.
+       * @returns {*} El motivo recortado o el valor original.
+       */
       set(value) {
         return typeof value === 'string' ? value.trim() : value;
       }
@@ -152,10 +211,22 @@ const purchaseOrderSchema = new Schema(
     cancellationReason: {
       type: String,
       default: undefined,
+      /**
+       * Recorta los espacios del motivo de cancelación antes de guardarlo.
+       * Solo toca cadenas; el pre-validate decide si corresponde al estado actual.
+       * @param {*} value Motivo tal como llegó en el cuerpo de la request.
+       * @returns {*} El motivo recortado o el valor original.
+       */
       set(value) {
         return typeof value === 'string' ? value.trim() : value;
       },
       validate: {
+        /**
+         * Limita el motivo de cancelación a 500 puntos de código Unicode.
+         * Permite que no se informe motivo y rechaza uno demasiado extenso.
+         * @param {*} value Motivo ya recortado por el setter.
+         * @returns {boolean} true si está ausente o dentro del límite.
+         */
         validator(value) {
           return value === undefined || countCodePoints(value) <= MAX_NOTE_POINTS;
         },
@@ -177,6 +248,14 @@ const purchaseOrderSchema = new Schema(
     timestamps: true,
     toJSON: {
       virtuals: true,
+      /**
+       * Prepara el pedido para JSON con `id` público y sin `_id` ni `__v`.
+       * Calcula `pending` como dato derivado y oculta la clave de idempotencia
+       * de cada recepción, que pertenece solo a la auditoría interna.
+       * @param {import('mongoose').Document} doc Documento original de Mongoose.
+       * @param {Object} ret Representación plana que se va a serializar.
+       * @returns {Object} La representación pública del pedido.
+       */
       transform(doc, ret) {
         ret.id = doc._id.toString();
         delete ret._id;
@@ -217,6 +296,12 @@ const purchaseOrderSchema = new Schema(
 
 // El cierre administrativo es la única operación que puede fijar motivo y
 // resultado. Los estados no terminales no deben exponerlos como datos persistidos.
+/**
+ * Verifica que motivo y resultado aparezcan solo en el estado que corresponde.
+ * En `cancelled` admite el motivo de cancelación; en `received` exige motivo y
+ * resultado de cierre; en los demás estados invalida los campos que no corresponden.
+ * @returns {void} No devuelve valor; registra los problemas con `this.invalidate`.
+ */
 purchaseOrderSchema.pre('validate', function validateClosureFields() {
   if (this.status !== 'cancelled' && this.cancellationReason !== undefined) {
     this.invalidate('cancellationReason', 'El motivo de cancelación solo corresponde al estado cancelled');
