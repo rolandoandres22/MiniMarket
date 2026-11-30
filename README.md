@@ -6,7 +6,7 @@
 
 **Productos · Stock · Ventas · Proveedores · Pedidos · Reportes**
 
-[🌐 Probar la aplicación](https://mini-market-livid.vercel.app/) · [📚 Swagger UI](https://mini-market-livid.vercel.app/api/docs/) · [📖 OpenAPI JSON](https://mini-market-livid.vercel.app/api/docs.json)
+[🌐 Probar la aplicación](https://mini-market-livid.vercel.app/) · [📚 Swagger UI](https://mini-market-livid.vercel.app/api/docs/)
 
 </div>
 
@@ -47,7 +47,6 @@ El proyecto utiliza una API REST desarrollada con **Node.js y Express**, una bas
 
 - **Aplicación:** https://mini-market-livid.vercel.app/
 - **Swagger UI:** https://mini-market-livid.vercel.app/api/docs/
-- **Especificación OpenAPI:** https://mini-market-livid.vercel.app/api/docs.json
 
 > **Atención:** la versión desplegada se conecta a una base de datos real. Las operaciones de escritura realizadas desde la aplicación o Swagger pueden modificar datos persistentes.
 
@@ -103,22 +102,55 @@ En la configuración habitual, la API se expone en `http://localhost:3000/api` y
 
 ```text
 MiniMarket/
-├── api/                 # Entrada serverless para Vercel
-├── frontend/            # Interfaz de usuario y recursos estáticos
-├── scripts/             # Utilidades de desarrollo y mantenimiento
-├── src/                 # API REST, lógica de negocio y Swagger
-│   ├── controllers/
-│   ├── docs/
-│   ├── middlewares/
-│   ├── models/
-│   ├── routes/
-│   └── services/
-├── .env.example         # Variables de entorno de ejemplo
-├── .gitignore
-├── .vercelignore
-├── package.json
-├── package-lock.json
-└── vercel.json           # Configuración del despliegue
+├── api/
+│   └── index.js                  # Entrada de la API en Vercel
+│
+├── frontend/                     # Aplicación web: HTML, CSS y JavaScript
+│   └── js/
+│       ├── core/
+│       │   └── api.js            # Cliente HTTP y comunicación con la API
+│       ├── pages/                # Lógica de las pantallas
+│       │   ├── login.js
+│       │   ├── products.js
+│       │   └── dashboard.js
+│       └── services/
+│           └── authService.js    # Servicio de autenticación
+│
+├── src/                          # Backend Node.js / Express / Mongoose
+│   ├── config/                   # Configuración y conexión a MongoDB
+│   │   └── database.js
+│   ├── controllers/              # Controladores de los endpoints
+│   │   └── auth.controller.js
+│   ├── docs/                     # Documentación de la API
+│   │   ├── openapi.js            # Especificación OpenAPI
+│   │   └── swagger.js            # Configuración de Swagger UI
+│   ├── middlewares/              # Autenticación, CSRF y otros filtros
+│   │   ├── authenticate.js
+│   │   └── csrf.js
+│   ├── models/                   # Modelos de MongoDB / Mongoose
+│   ├── routes/                   # Rutas REST
+│   ├── services/                 # Lógica de negocio
+│   ├── utils/                    # Funciones auxiliares
+│   ├── validators/               # Validación de datos
+│   │   └── user.validator.js
+│   ├── app.js                    # Configuración de Express
+│   ├── server.js                 # Entrada del backend local
+│   └── vercelHandler.js          # Adaptador HTTP para Vercel
+│
+├── scripts/                      # Herramientas de desarrollo y mantenimiento
+│   ├── devAll.js                 # Backend y frontend en desarrollo
+│   ├── serveFrontend.js          # Servidor/proxy del frontend
+│   ├── seedAdmin.js              # Creación inicial de administrador
+│   ├── prepareEntregaDb.js       # Preparación de base de datos aislada
+│   └── migrateBarcodeIndex.js    # Migración de índice de códigos de barras
+│
+├── .env.example                  # Plantilla de variables de entorno
+├── .gitignore                    # Exclusiones del repositorio
+├── .vercelignore                 # Exclusiones del despliegue
+├── README.md                     # Documentación principal
+├── package.json                  # Scripts y dependencias
+├── package-lock.json             # Versiones de dependencias
+└── vercel.json                   # Configuración de Vercel
 ```
 
 *El árbol muestra las carpetas principales, no la totalidad de los archivos.*
@@ -153,6 +185,4 @@ Para desplegar una copia del proyecto, importá el repositorio en Vercel y confi
 
 ## 👨‍💻 Proyecto
 
-MiniMarket fue desarrollado como proyecto de aplicación web full stack para la gestión comercial de un minimercado.
-
-**Repositorio:** https://github.com/rolandoandres22/MiniMarket
+MiniMarket fue desarrollado como proyecto de aplicación web para la gestión comercial de un minimercado.
