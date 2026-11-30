@@ -14,7 +14,7 @@
 
 ## 📌 Descripción
 
-**MiniMarket** es una aplicación web full stack orientada a la gestión de las operaciones de un comercio. Integra en una misma interfaz la administración de productos, categorías, proveedores e inventario, el registro de ventas, la gestión de pedidos de reposición y la consulta de reportes.
+**MiniMarket** es una aplicación web orientada a la gestión de las operaciones de un comercio. Integra en una misma interfaz la administración de productos, categorías, proveedores e inventario, el registro de ventas, la gestión de pedidos de reposición y la consulta de reportes.
 
 El proyecto utiliza una API REST desarrollada con **Node.js y Express**, una base de datos **MongoDB Atlas** mediante **Mongoose** y un frontend construido con **HTML, CSS y JavaScript**. La aplicación está desplegada en **Vercel**.
 
