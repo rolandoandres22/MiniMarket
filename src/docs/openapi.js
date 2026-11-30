@@ -1124,7 +1124,7 @@ export const openApiSpec = {
       '`CSRF_COOKIE_DOMAIN=.example.com`; dominios registrables distintos ' +
       'requieren un ADR nuevo.'
   },
-  servers: [{ url: 'http://localhost:3000', description: 'Desarrollo local' }],
+  servers: [{ url: '/', description: 'Mismo origen (local o despliegue)' }],
   tags: [
     { name: 'Sistema', description: 'Estado y disponibilidad del servicio' },
     { name: 'Autenticación', description: 'Login, logout, perfil y contraseña propia' },

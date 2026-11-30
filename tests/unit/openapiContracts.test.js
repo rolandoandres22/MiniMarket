@@ -232,7 +232,7 @@ function assertContracts(entries) {
 
 test('OpenAPI conserva los 29 contratos de 01-base a 04-productos', () => {
   assert.equal(openApiSpec.openapi, '3.0.3');
-  assert.deepEqual(openApiSpec.servers, [{ url: 'http://localhost:3000', description: 'Desarrollo local' }]);
+  assert.deepEqual(openApiSpec.servers, [{ url: '/', description: 'Mismo origen (local o despliegue)' }]);
   for (const tag of ['Sistema', 'Autenticación', 'Usuarios', 'Categorías', 'Proveedores', 'Productos']) {
     assert.ok(openApiSpec.tags.some((item) => item.name === tag), `Falta tag ${tag}`);
   }

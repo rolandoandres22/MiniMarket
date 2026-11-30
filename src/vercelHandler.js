@@ -162,6 +162,11 @@ function createFakeSocket(remoteAddress) {
   // request ya fue consumida y descarta el cuerpo que el adaptador empujó.
   socket.readable = true;
   socket.destroyed = false;
+  // `OutgoingMessage.end()` escribe `_writableState.corked` al terminar una
+  // respuesta. Sin esta señal, las respuestas por stream (por ejemplo los
+  // assets estáticos de Swagger UI servidos con `res.sendFile`) lanzan un
+  // error asíncrono después de haber entregado los bytes.
+  socket._writableState = { corked: 0 };
 
   /**
    * Captura un fragmento de la respuesta y lo emite como Buffer para recomponerla.

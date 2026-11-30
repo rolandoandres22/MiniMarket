@@ -3,6 +3,11 @@
   "framework": null,
   "outputDirectory": "frontend",
   "installCommand": "npm install --include=dev",
+  "functions": {
+    "api/index.js": {
+      "includeFiles": "node_modules/swagger-ui-dist/**"
+    }
+  },
   "rewrites": [
     {
       "source": "/api/(.*)",
