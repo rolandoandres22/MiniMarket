@@ -6,11 +6,6 @@ import { Router } from 'express';
  * Arma los endpoints de gestión de usuarios, restringidos al administrador.
  * Incluye alta, listado, detalle, edición, reseteo de contraseña y cambio de
  * estado; las operaciones que escriben pasan por la defensa CSRF.
- * @param {*} userController Controlador de usuarios.
- * @param {*} authenticate Middleware que valida la sesión activa.
- * @param {*} authorize Middleware que restringe el acceso a administradores.
- * @param {*} csrf Middleware de doble envío para las peticiones que mutan.
- * @returns {import('express').Router} Router de usuarios.
  */
 export function createUserRouter({ userController, authenticate, authorize, csrf }) {
   const router = Router();

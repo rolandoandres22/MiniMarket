@@ -56,9 +56,6 @@ const DEFAULT_LOGIN_RATE_LIMIT_MAX = 5;
  * Express solo debe recibir `false` o una lista explícita de IP/CIDR.
  * Rechazar `true` aquí evita que una inyección directa en la fábrica
  * reintroduzca la confianza permisiva en `X-Forwarded-For`.
- * @param {false|''|undefined|string[]} value Valor leído de la configuración.
- * @returns {false|string[]} `false` o una lista inmutable de IP/CIDR.
- * @throws {TypeError} Si el valor no es `false`, vacío o una lista no vacía de textos.
  */
 function resolveTrustedProxies(value) {
   if (value === undefined || value === '' || value === false) {
@@ -81,24 +78,6 @@ function resolveTrustedProxies(value) {
  * Las dependencias se inyectan para poder probar sin infraestructura.
  * Arma los middlewares globales, monta cada router bajo `/api` y coloca al
  * final los manejadores de ruta no encontrada y de errores.
- * @param {Object} [options] Dependencias y ajustes inyectados.
- * @param {string[]} [options.corsOrigins] Orígenes HTTP autorizados por CORS.
- * @param {number} [options.rateLimitWindowMs] Ventana del limitador global en milisegundos.
- * @param {number} [options.rateLimitMax] Máximo de solicitudes por ventana.
- * @param {number} [options.loginRateLimitWindowMs] Ventana del limitador de inicio de sesión.
- * @param {number} [options.loginRateLimitMax] Intentos de inicio de sesión permitidos.
- * @param {string} [options.jwtSecret] Clave usada por el servicio de tokens.
- * @param {string} [options.nodeEnv] Entorno en el que se ejecuta la app.
- * @param {string} [options.csrfCookieDomain] Dominio de la cookie legible del token CSRF.
- * @param {false|string[]} [options.trustProxy] Proxies en los que se confía para la IP del cliente.
- * @param {Object} [options.logger] Registrador estructurado inyectado.
- * @param {boolean} [options.includeTestRoutes] Activa rutas que fuerzan errores en pruebas.
- * @param {Function} [options.hasActiveProducts] Consulta si existe algún producto activo.
- * @param {Object} [options.models] Modelos Mongoose inyectados en los servicios.
- * @param {Object} [options.services] Servicios ya construidos; si faltan se crean.
- * @param {Object} [options.loginLimiter] Limitador de inicio de sesión ya construido.
- * @param {Object} [options.cookieOptions] Ajustes de las cookies de autenticación.
- * @returns {import('express').Express} La app lista para `listen()` o para el adaptador serverless.
  */
 export function createApp({
   corsOrigins = [],
@@ -135,9 +114,6 @@ export function createApp({
        * Decide si el origen de la solicitud tiene permiso CORS.
        * Acepta peticiones sin cabecera `Origin` (por ejemplo, clientes servidor)
        * y autoriza el resto solo cuando el origen está en la lista configurada.
-       * @param {string|undefined} origin Origen informado por el navegador.
-       * @param {Function} callback Función de `cors` que recibe error y resultado.
-       * @returns {void}
        */
       origin(origin, callback) {
         if (!origin) {
@@ -168,15 +144,10 @@ export function createApp({
     legacyHeaders: false,
     /**
      * Exime al preflight CORS del conteo para que no agote el cupo del cliente.
-     * @param {Object} req Solicitud entrante.
-     * @returns {boolean} `true` cuando el método es OPTIONS.
      */
     skip: (req) => req.method === 'OPTIONS',
     /**
      * Devuelve el error 429 usando el formato de respuesta del proyecto.
-     * @param {Object} req Solicitud que superó el límite.
-     * @param {Object} res Respuesta Express con la que se emite el error.
-     * @returns {void}
      */
     handler: (req, res) => {
       res.status(429).json({
@@ -192,8 +163,7 @@ export function createApp({
   app.use('/api', limiter);
 
   // IMPORTANTE: Swagger UI necesita scripts inline: se relaja la CSP solo en esta ruta.
-  // IMPORTANTE: el Helmet global se monta después, así el resto de la API conserva
-  // IMPORTANTE: sus cabeceras de seguridad sin cambios.
+  // IMPORTANTE: el Helmet global se monta después, así el resto de la API conserva sus cabeceras de seguridad sin cambios. 
   app.use('/api/docs', helmet({ contentSecurityPolicy: false }), swaggerServe, swaggerSetup);
 
   // El resto de la API conserva las protecciones por defecto de Helmet.

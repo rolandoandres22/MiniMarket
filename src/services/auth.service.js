@@ -5,9 +5,6 @@ import { withTransaction } from '../utils/transaction.js';
  * Prepara los datos del usuario que pueden recibir controladores y middlewares.
  * Aplica `toJSON` cuando el objeto viene del modelo; los dobles de prueba
  * entregan directamente un objeto con `id`.
- *
- * @param {object|null|undefined} user - Usuario del modelo o doble de prueba.
- * @returns {object|null|undefined} Datos sin campos sensibles, o el mismo valor si no hay usuario.
  */
 export function toPublicUser(user) {
   if (!user) {
@@ -20,14 +17,6 @@ export function toPublicUser(user) {
 /**
  * Compone el servicio de autenticación a partir de sus dependencias.
  * Reúne ingreso, cierre de sesión, lectura del perfil y cambio de clave.
- *
- * @param {object} UserModel - Modelo de usuarios.
- * @param {object} sessionService - Servicio de sesiones revocables.
- * @param {object} tokenService - Servicio que emite y verifica credenciales.
- * @param {object} csrfService - Servicio que emite la defensa contra CSRF.
- * @param {object} passwordService - Servicio de comparación y generación de claves.
- * @param {object} connection - Conexión usada en transacciones.
- * @returns {{login: Function, logout: Function, getProfile: Function, updateProfile: Function, changePassword: Function}} Operaciones expuestas.
  */
 export function createAuthService({
   UserModel,
@@ -42,11 +31,6 @@ export function createAuthService({
   /**
    * Comprueba los datos de ingreso y abre una sesión para el usuario válido.
    * Siempre ejecuta una comparación de clave, incluso si el correo no existe.
-   *
-   * @param {string} email - Correo del usuario.
-   * @param {string} password - Contraseña enviada en el ingreso.
-   * @returns {Promise<object>} Usuario público, credencial, `jti`, vencimiento y defensa CSRF.
-   * @throws {HttpError} 401 si el usuario falta, está inactivo o la clave no coincide.
    */
   async function login({ email, password }) {
     const user = await UserModel.findOne({ email }).select('+passwordHash');
@@ -80,9 +64,6 @@ export function createAuthService({
 
   /**
    * Cierra la sesión indicada marcándola como revocada.
-   *
-   * @param {string} jti - Identificador de la sesión a cerrar.
-   * @returns {Promise<void>} Se resuelve cuando termina la revocación.
    */
   async function logout(jti) {
     await sessionService.revoke(jti);
@@ -90,10 +71,6 @@ export function createAuthService({
 
   /**
    * Obtiene los datos visibles de un usuario a partir de su identificador.
-   *
-   * @param {string} userId - Identificador del usuario.
-   * @returns {Promise<object>} Usuario sin campos sensibles.
-   * @throws {HttpError} 404 si no existe ese usuario.
    */
   async function getProfile(userId) {
     const user = await UserModel.findById(userId);
@@ -106,11 +83,6 @@ export function createAuthService({
   /**
    * Aplica cambios permitidos al perfil y devuelve el resultado actualizado.
    * La validación de los campos queda en la capa que llama al servicio.
-   *
-   * @param {string} userId - Identificador del usuario.
-   * @param {object} changes - Campos a sobrescribir.
-   * @returns {Promise<object>} Usuario actualizado sin campos sensibles.
-   * @throws {HttpError} 404 si no existe ese usuario.
    */
   async function updateProfile(userId, changes) {
     const user = await UserModel.findByIdAndUpdate(
@@ -129,12 +101,6 @@ export function createAuthService({
   /**
    * Reemplaza la clave del usuario tras confirmar la actual.
    * Guarda la nueva clave y cierra las sesiones abiertas en una sola transacción.
-   *
-   * @param {string} userId - Identificador del usuario.
-   * @param {string} currentPassword - Clave actual a verificar.
-   * @param {string} newPassword - Clave nueva a guardar.
-   * @returns {Promise<void>} Se resuelve al confirmar la transacción.
-   * @throws {HttpError} 401 si el usuario no existe o la clave actual no coincide.
    */
   async function changePassword(userId, { currentPassword, newPassword }) {
     const user = await UserModel.findById(userId).select('+passwordHash');

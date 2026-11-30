@@ -7,16 +7,10 @@ const ALGORITHM = 'HS256';
 
 /**
  * Compone el servicio de credenciales con la clave de firma inyectada.
- *
- * @param {string} jwtSecret - Clave usada para firmar y verificar.
- * @returns {{issueToken: Function, verifyToken: Function}} Operaciones expuestas.
  */
 export function createTokenService({ jwtSecret }) {
   /**
    * Comprueba que la configuración de autenticación esté completa antes de firmar.
-   *
-   * @returns {void} Sin valor de retorno.
-   * @throws {HttpError} 500 si no hay clave de firma configurada.
    */
   function requireSecret() {
     if (typeof jwtSecret !== 'string' || jwtSecret.length === 0) {
@@ -30,10 +24,6 @@ export function createTokenService({ jwtSecret }) {
   /**
    * Genera una credencial de sesión con identificador único y vencimiento.
    * Devuelve también los datos necesarios para persistir y fechar la sesión.
-   *
-   * @param {string} userId - Identificador del usuario.
-   * @param {string} role - Rol que se incluye en la credencial.
-   * @returns {object} Credencial firmada, `jti`, emisión, vencimiento y fecha de expiración.
    */
   function issueToken({ userId, role }) {
     requireSecret();
@@ -54,10 +44,6 @@ export function createTokenService({ jwtSecret }) {
   /**
    * Comprueba firma, algoritmo y vencimiento de una credencial recibida.
    * Convierte cualquier rechazo de la librería en un error HTTP uniforme.
-   *
-   * @param {string} token - Credencial a verificar.
-   * @returns {object} Datos firmados con el identificador de la sesión.
-   * @throws {HttpError} 401 si la credencial está vacía, es inválida o venció.
    */
   function verifyToken(token) {
     requireSecret();
