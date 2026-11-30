@@ -153,7 +153,6 @@ MiniMarket/
 └── vercel.json                   # Configuración de Vercel
 ```
 
-*El árbol muestra las carpetas principales, no la totalidad de los archivos.*
 
 ## 📚 API REST y Swagger
 
