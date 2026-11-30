@@ -27,8 +27,6 @@ npm start                   # solo API en http://localhost:3000/api
 npm run dev                 # API con recarga automática
 npm run dev:frontend        # solo frontend en http://localhost:5173 (requiere API en :3000)
 npm run dev:web             # API + frontend juntos; Ctrl+C detiene ambos
-npm test                    # suite completa
-node --test tests/unit/vercelHandler.test.js
 ```
 
 El frontend siempre pide a `/api` relativo al mismo origen: en local va por el proxy y en Vercel al mismo dominio. No hay que editar URLs por archivo. `API_PORT` y `FRONTEND_PORT` permiten cambiar los puertos del desarrollo sin tocar el código.
@@ -117,10 +115,9 @@ npm start           # node src/server.js
 npm run dev:web     # API + frontend juntos (detener con Ctrl+C)
 npm run dev:frontend # solo servidor estático/proxy del frontend
 npm run seed:admin  # crea el primer admin de forma idempotente
-npm test            # node --test --test-concurrency=1
 ```
 
-`npm run db:prepare-entrega` prepara la base aislada `minimarket_entrega_test` sin insertar documentos. Requiere que el operador exporte explícitamente `ENTREGA_MONGODB_URI` y `ENTREGA_DB_CONFIRM=prepare`. Ver la [guía de preparación](docs/GUIA_PREPARACION_ENTREGA_DB.md).
+`npm run db:prepare-entrega` prepara la base aislada `minimarket_entrega_test` sin insertar documentos. Requiere que el operador exporte explícitamente `ENTREGA_MONGODB_URI` y `ENTREGA_DB_CONFIRM=prepare`.
 
 
 ## Endpoints del módulo 01
@@ -291,8 +288,4 @@ src/
   utils/                 # httpError, normalize, transacciones y cierre
 scripts/
   seedAdmin.js           # seed manual e idempotente
-tests/
-  unit/                  # env, modelos, validadores, servicios, catálogos y transacciones
-  integration/           # flujos, revocación, concurrencia, seed y catálogos
-  helpers/               # fábricas de app y base de prueba aislada
 ```
