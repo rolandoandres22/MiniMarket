@@ -1,4 +1,4 @@
-# MiniMarket API — OpenSpec + OpenCode
+# MiniMarket API
 
 API REST de gestión y ventas para una sucursal de minimercado, desarrollada para la Diplomatura en Programación Backend de UNTREF.
 
